@@ -1262,14 +1262,20 @@ const mdIntro = {
 // rate (clip playback speed, default 1: a clip captured for speed 1.1 plays in sync at speed 1.15 with rate 1.15 / 1.1)}
 const ovTime = (s, t) => Math.max(0, (s.offset || 0) + (t - s.from) * (s.rate || 1));
 const overlay = {
-  needs(s, t) { return t >= s.from - .1 && t <= (s.to ?? 1e9) + .1 ? [[s.media, ovTime(s, t)]] : []; },
+  // exactly the frames draw() paints (same window test): a frame outside it is never decoded
+  needs(s, t) { return t >= s.from && t <= (s.to ?? 1e9) && t < (s._until ?? 1e9) ? [[s.media, ovTime(s, t)]] : []; },
   draw(R, s, t) {
-    const to = s.to ?? 1e9; if (t < s.from || t > to) return;
+    const to = s.to ?? 1e9; if (t < s.from || t > to || t >= (s._until ?? 1e9)) return;
     const img = R.frame(s.media, ovTime(s, t)); if (!img) return;
     const f = s.fade || 0, a = f ? Math.min(1, (t - s.from) / f, (to - t) / f) : 1;
     const [x, y, w, h] = s.rect || [0, 0, W, H], m = R.media?.(s.media), c = m?.crop;   // crop: only the clip's visible box is stored
     const kx = c ? w / m.w : 0, ky = c ? h / m.h : 0;
-    alpha(R.ctx, a, () => c ? R.ctx.drawImage(img, x + c[0] * kx, y + c[1] * ky, c[2] * kx, c[3] * ky) : R.ctx.drawImage(img, x, y, w, h));
+    // zoomIn {scale: 1.5, dur: .3, origin: [x, y]} (Nick Saraev's arrival, 26/11/2026): the clip lands scaled up around origin
+    // and settles to 1 with a soft quart-out, no overshoot. Pair it with a hard layout cut + a short fx blur dip.
+    const z = s.zoomIn, u = z ? Math.min(1, Math.max(0, (t - s.from) / (z.dur || .3))) : 1;
+    const k = u < 1 ? 1 + ((z.scale ?? 1.5) - 1) * Math.pow(1 - u, 4) : 1, [ox, oy] = z?.origin || [W / 2, H / 2];
+    const paint = () => c ? R.ctx.drawImage(img, x + c[0] * kx, y + c[1] * ky, c[2] * kx, c[3] * ky) : R.ctx.drawImage(img, x, y, w, h);
+    alpha(R.ctx, a, () => { if (k === 1) return paint(); R.ctx.save(); R.ctx.translate(ox, oy); R.ctx.scale(k, k); R.ctx.translate(-ox, -oy); paint(); R.ctx.restore(); });
   },
 };
 
@@ -1830,7 +1836,27 @@ const bill = {
   },
 };
 
-export const SCENES = { race, bill, stat, bars, columns, recap, tiles, title, chat, convo, scatter, chip: chipScene, cta, switch: switchScene, tree, snap, xylo, sfxtrack, popover, pause: pauseScene, pipeline, comment, tweet, article, usage, mdGrid, mdIntro, mdRec, mdWave, mdVision, overlay, mdDiffuse, mdCode, mdAssemble, mdCut, mdStills, mdRender, ...STORY, ...LIFE, ...META, ...FACE, ...MASTER, ...CRASH, ...CLEAN };
+// ---- pin: a project image held by the speaker (thuan-aime: the real Claude logo in his open hand). It follows keyed
+// frame positions, pops in (scale .4 -> 1.08 -> 1 over ~.25 s) and shrinks out. {src, from, to, keys: [[t, [x, y, size], w?]]
+// (frame px of the image centre, size = its width; w = follow sharpness, default 30), glow ('#hex', a soft halo), rot (rad),
+// bob (px of idle float, default 6)}. Pair it with front: true and spec.behindSpans so it sits in the hand, over the body.
+const pin = {
+  needs(s, t) { return t >= s.from - .3 && t <= (s.to ?? 1e9) + .3 ? ['/p/' + s.src] : []; },
+  draw(R, s, t) {
+    const to = s.to ?? 1e9; if (t < s.from || t > to + .2) return;
+    const img = R.img('/p/' + s.src); if (!img || !s.keys?.length) return;
+    const ks = s.keys.map(k => [k[0], k[1], k[2] ?? 30]), [x, y, sz] = track(t, ks);
+    const u = (t - s.from) / .26, pop = u >= 1 ? 1 : u <= 0 ? 0 : u < .7 ? lerp(.4, 1.08, E.out(u / .7)) : lerp(1.08, 1, (u - .7) / .3);
+    const out = clamp((t - to) / .2), k = pop * (1 - out * .7), a = Math.min(1, u * 3) * (1 - out);
+    if (a <= .002 || k <= .01) return;
+    const w = sz * k, h = w * img.height / img.width, by = Math.sin((t - s.from) * 3.1) * (s.bob ?? 6), { ctx } = R;
+    ctx.save(); ctx.globalAlpha *= a; ctx.translate(x, y + by); if (s.rot) ctx.rotate(s.rot);
+    if (s.glow) { ctx.shadowColor = s.glow; ctx.shadowBlur = w * .28; }
+    ctx.drawImage(img, -w / 2, -h / 2, w, h); ctx.restore();
+  },
+};
+
+export const SCENES = { race, bill, stat, bars, columns, recap, tiles, title, chat, convo, scatter, chip: chipScene, cta, switch: switchScene, tree, snap, xylo, sfxtrack, popover, pause: pauseScene, pipeline, comment, tweet, article, usage, mdGrid, mdIntro, mdRec, mdWave, mdVision, overlay, pin, mdDiffuse, mdCode, mdAssemble, mdCut, mdStills, mdRender, ...STORY, ...LIFE, ...META, ...FACE, ...MASTER, ...CRASH, ...CLEAN };
 // A scene with a push (or a board's own `zooms`) draws into a zoom layer, so its slow push-in moves as one image (kit zoomLayer)
 const zoomWrapped = new WeakSet();
 for (const sc of Object.values(SCENES)) if (sc?.draw && !zoomWrapped.has(sc)) {
@@ -1843,6 +1869,14 @@ for (const sc of Object.values(SCENES)) if (sc?.draw && !zoomWrapped.has(sc)) {
 //   gone), so two beats never crossfade in place. A board item with morph: true (a screen) instead grows out of the
 //   previous scene's media rect (its `hand`, e.g. a tweet's image) from that exit on: a shared-element move.
 export function linkScenes(list) {
+  // Never two full-frame overlays on one frame at a hand-over (the shadow blink, 23/11/2026): a source time inside a cut
+  // maps to the next keep's start, so a piece whose to ends in the cut and the next piece (same clip played over the cuts,
+  // or the next component) both drew the frame at that start, and every soft shadow doubled for one frame. When an
+  // overlay starts on (or less than .05 s before) the end of another one on the same layer, both without fade, the
+  // earlier one stops right where the later one starts (_until is exclusive: no frame drawn twice, no frame left empty).
+  const full = s => s.type === 'overlay' && !s.fade && (!s.rect || (s.rect[0] <= 0 && s.rect[1] <= 0 && s.rect[2] >= 1080 && s.rect[3] >= 1080));
+  const ovs = list.filter(full);
+  for (const a of ovs) for (const b of ovs) if (a !== b && a.layer === b.layer && a.to != null && b.from > a.from && b.from <= a.to + 1e-6 && a.to - b.from < .05) a._until = Math.min(a._until ?? 1e9, b.from);
   for (const s of list) {
     const start = s.from - (s.pre || 0);
     const prev = list.filter(o => o !== s && o.layer === s.layer && o.to != null && o.to <= start + .05 && o.to >= start - .35).sort((a, b) => b.to - a.to)[0];

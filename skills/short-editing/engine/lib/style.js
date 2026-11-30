@@ -51,8 +51,12 @@ export function palette(c = {}) {
 // 'dim' (speedy-devv, runtime.js dimCaption, appended last so numeric indexes stay put): the phrase builds word by word,
 // spoken words in captions.color (grey, captions.dimWeight 500), the word being said in captions.hi (white) at
 // captions.weight, an emphasised word keeps a dark pill (captions.pill, default #2B2B2B) once said; each word blurs in.
+// 'mix' (thuan-aime, runtime.js mixCaption): each phrase a small poster built word by word, ordinary words in one family
+// (captions.base look, Montserrat), the key word alone on its line, bigger, its look picked by ROLE: captions.marks
+// [[word | source t, look]] (serif, caps, gold, lien, claude, rsans, yellow, glow, strike, or captions.looks), unmarked
+// key words cycle captions.cycle (default ['serif']); with spec.behindSpans the words sit behind the speaker's head.
 export const CAPTION_STYLES = ['sticker', 'pill', 'box', 'caps', 'karaoke', 'underline', 'serif', 'chip', 'highlight', 'outline',
-  'punch', 'light', 'split', 'tiles', 'tilted', 'typing', 'accent', 'stacked', 'brackets', 'bar', 'clean', 'rise', 'hard', 'stack', 'band', 'dim'];
+  'punch', 'light', 'split', 'tiles', 'tilted', 'typing', 'accent', 'stacked', 'brackets', 'bar', 'clean', 'rise', 'hard', 'stack', 'band', 'dim', 'mix'];
 // default family and weight per word-block look (captions.font / captions.weight override them)
 export const CAPTION_FONTS = { rise: ['DM Sans', 900], hard: ['Bricolage Grotesque', 800] };
 export const captionStyleIndex = s => {
@@ -109,5 +113,6 @@ export const themeOf = st => ({
   logos: st?.paper?.logos ?? null,
   bg: st?.paper?.bg ?? null,
   dots: st?.paper?.dots ?? null,
+  grid: st?.paper?.grid ?? null,
   shadow: st?.paper?.shadow ?? null,
 });

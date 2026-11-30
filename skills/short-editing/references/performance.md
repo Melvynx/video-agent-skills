@@ -60,7 +60,7 @@ On one 36 s short (1081 frames) the render alone takes 4.2 s, 255 fps (8.5x real
 
 ## Matte: Apple Vision, cached
 
-- `matte.swift` is compiled once with `swiftc -O` into `~/Library/Caches/short-editing/matte-<source hash>`, and recompiled automatically when the source changes. The interpreted `swift matte.swift` ran at about the same speed per frame, but it paid startup on every call.
+- `matte.swift` is compiled once with `swiftc -O` into `~/Library/Caches/short-editing/matte-<source hash>` (or the prebuilt `engine/bin/darwin/matte` when its hash matches), and recompiled automatically when the source changes. The interpreted `swift matte.swift` ran at about the same speed per frame, but it paid startup on every call.
 - Cost per frame:
 
   | Step | Cost |

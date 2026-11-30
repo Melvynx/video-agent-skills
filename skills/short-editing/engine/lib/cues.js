@@ -24,6 +24,10 @@ const KEEP = { shutter: 3, slide: 2, thud: 1, marker: 1 };   // which hit surviv
 
 export function sfxCues(spec, tl, X0) {
   if (spec.sfx?.mute) return;
+  // spec.sfx.bell (profile sfx.bell, default 1) scales EVERY bell, the automatic ones and spec.sfx.extra 'bell' hits;
+  // 0 = no bell at all (a style that finds the bell grating, review 2026-11-28: « le bell est là tout le temps »)
+  const BELL = spec.sfx?.bell ?? 1;
+  if (BELL !== 1) X0 = new Proxy(X0, { get: (o, k) => k !== 'bell' ? o[k] : (t, f, g = .06, ...r) => { if (BELL > 0) o.bell(t, f, g * BELL, ...r); } });
   const ONLY = spec.sfx?.only && new Set(spec.sfx.only), GAPS = spec.sfx?.minGap ?? 0, rec = [];
   const X1 = ONLY || GAPS ? new Proxy(X0, { get: (o, k) => typeof o[k] === 'function' && k !== 'rand'
     ? (...a) => { if (!ONLY || ONLY.has(k)) rec.push([k, a]); } : o[k] }) : X0;

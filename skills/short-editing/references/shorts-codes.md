@@ -7,7 +7,7 @@
 
 ## Safe zones (keep text and key visuals inside)
 
-- Top 220 px: platform header, search and tabs.
+- Top 220 px: platform header, search and tabs; devices crop differently, so the style may ask for more margin (e.g. key content below y ≈ 260).
 - Bottom 420 px: caption, username, music ticker. The CTA sits at y at most 1420, and captions at y at most 1400.
 - Right 140 px, from y 900 to 1700: like, comment and share buttons. Keep text centred or left.
 - The safe content box is about x 60 to 940, y 220 to 1500.
@@ -21,8 +21,8 @@
 ## Pacing
 
 - Something moves every 2 to 4 s: a layout seam move, a new card, a counter, typing or a punch-in zoom.
-- Alternate proof (paper takes over) with face (full-bleed camera) so the viewer never sits on one layout.
-- SUPER FAST by default. Every micro silence is cut: the cutter finds the real quiet run in the audio at each word boundary and keeps only a tiny breath (`tighten.sentence` .08, `comma` .05, `word` .03). `speed: 1.1` (the creator style, from the profile `pace.speed`) plays the whole short faster (voice via atempo, no pitch shift). Expect a 64 s take to land around 44 s.
+- Alternate proof (paper takes over) with face so the viewer never sits on one layout; which shots exist is the style's call (e.g. split 1160, motion design full screen, full camera only for the CTA).
+- SUPER FAST by default. Every micro silence is cut: the cutter finds the real quiet run in the audio at each word boundary and keeps only a tiny breath (`tighten.sentence` .08, `comma` .05, `word` .03). The style's `pace.speed` (e.g. 1.15) plays the whole short faster (voice via atempo, no pitch shift). Expect a 64 s take to land around 44 s.
 
 ## Mobile legibility
 

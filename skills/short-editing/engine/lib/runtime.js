@@ -8,7 +8,7 @@ import { SCENES, drawActor, actorNeeds, linkScenes } from './scenes.js';
 import { CAPTION_DRAW } from './scenes-meta.js';
 import { withStyle, themeOf, captionStyleIndex, CAPTION_STYLES, CAPTION_FONTS, mixHex } from './style.js';
 
-const { C, W, H, S, clamp, lerp, track, noise1 } = K;
+const { C, W, H, S, E, clamp, lerp, track, noise1 } = K;
 const pad5 = i => String(i).padStart(5, '0');
 
 const PERF_BOOT = {};
@@ -32,15 +32,36 @@ export async function boot() {
   document.body.appendChild(canvas);
   const ctx = canvas.getContext('2d', { alpha: false });
   K.initSheet(ctx);
+  // paper.texture (bg 'velvet'): a project-relative image drawn as the background under the grid (the VELVET preset's red)
+  if (style.paper?.texture) { const b = await fetch('/p/' + style.paper.texture).then(r => r.ok ? r.blob() : null).catch(() => null); if (b) K.setTexture(await createImageBitmap(b)); }
   const bg0 = performance.now(), BG = K.makeBackground(); PERF_BOOT.bg = performance.now() - bg0; PERF_BOOT.fonts = bg0;
 
   // render benchmark (ms, per worker, see lib/encode.js): load = waiting on frame images (fetch + decode)
   // frames prefetched ahead of the one drawn (?ahead=n, default 8): fetch + JPEG decode run in parallel instead of one
   // frame at a time. Benchmark 2026-10-21, 5 shorts, M4 Max: images waited 11.6 ms per frame with 1 ahead, 3.7 with 8
   const AHEAD = +new URLSearchParams(location.search).get('ahead') || 8;
-  const PERF = { load: 0, render: 0, submit: 0, encWait: 0, flush: 0, total: 0, frames: 0 };
+  const PERF = { dec: 0, load: 0, render: 0, submit: 0, encWait: 0, flush: 0, total: 0, frames: 0 };
   // ---- image cache (LRU of decoded bitmaps)
-  const bitmap = url => fetch(url).then(r => r.ok ? r.blob() : null).then(b => b ? createImageBitmap(b) : null).catch(() => null);
+  // ?img=ws (the Linux driver): every image comes through ONE WebSocket to the driver instead of one HTTP request each
+  // (~4 ms of CPU per frame less in Chrome's network stack): request = text "<id> <url>", reply = binary [u32 id][bytes],
+  // empty = not found (null, like a 404). A socket that fails or closes rejects every load, so the render fails loudly
+  // instead of drawing frames without their images.
+  const IMG = new URLSearchParams(location.search).get('img') || '';
+  let WS = null, wsDead = null, wsId = 0; const wsWait = new Map();
+  const wsFail = e => { wsDead ||= new Error('image socket: ' + (e?.message || e?.type || 'closed')); for (const w of wsWait.values()) w.ko(wsDead); wsWait.clear(); };
+  const wsOpen = () => WS || (WS = new Promise((ok, ko) => { const s = new WebSocket(`ws://${location.host}/ws`); s.binaryType = 'arraybuffer';
+    s.onopen = () => ok(s); s.onerror = e => { wsFail(e); ko(wsDead); }; s.onclose = e => wsFail(e);
+    s.onmessage = e => { const id = new DataView(e.data).getUint32(0), w = wsWait.get(id); wsWait.delete(id); w?.ok(e.data.byteLength > 4 ? new Blob([new Uint8Array(e.data, 4)]) : null); }; }));
+  // ?img=wsb: the requests made in one task (a frame and its prefetch) go out as ONE message, one "<id> <url>" per line
+  let wsQ = null;
+  const wsFlush = s => { const q = wsQ; wsQ = null; if (wsDead) return; s.send(q.join('\n')); };
+  const wsGet = IMG === 'wsb'
+    ? url => wsDead ? Promise.reject(wsDead) : wsOpen().then(s => new Promise((ok, ko) => { const id = ++wsId; wsWait.set(id, { ok, ko });
+        if (!wsQ) { wsQ = []; queueMicrotask(() => wsFlush(s)); } wsQ.push(id + ' ' + url); }))
+    : url => wsDead ? Promise.reject(wsDead) : wsOpen().then(s => new Promise((ok, ko) => { const id = ++wsId; wsWait.set(id, { ok, ko }); s.send(id + ' ' + url); }));
+  const decode = b => b ? (PERF.dec++, createImageBitmap(b).catch(() => null)) : null;
+  const bitmap = IMG === 'ws' || IMG === 'wsb' ? url => wsGet(url).then(decode)
+    : url => fetch(url).then(r => r.ok ? r.blob() : null).then(b => b ? (PERF.dec++, createImageBitmap(b)) : null).catch(() => null);
   // a cutout frame is virtual: the cam JPG masked by frames/matte (gray+alpha PNG from matte.swift)
   const CUT = '/p/frames/cutout/', cutCv = new OffscreenCanvas(1, 1), cutCtx = cutCv.getContext('2d');
   const cutBitmap = async url => {
@@ -98,6 +119,15 @@ export async function boot() {
   // full-screen B-roll: [{media, from, to, offset, zoom: .05}] covers camera and paper, captions stay on top.
   // Pair each with a media entry that has fill: true (cropped to the frame at prepare, sharp at full size).
   const brolls = spec.broll || [];
+  // spec.behindSpans [[a, b], ...] (source s): inside those spans the speaker is drawn again over the captions and the
+  // 'over' / 'top' scenes, so the words sit BEHIND his head (thuan-aime). Scenes with front: true stay in front of him.
+  // prepare mattes these spans (frames/matte); cam.keep still holds a mic in front of him.
+  const BEH = spec.behindSpans || [], behOn = t => BEH.some(([a, b]) => t >= a - .02 && t < b);
+  // spec.iso [{from, to, mode: 'mono' | 'silhouette', bg: '#E8DFD0', ink: '#191207', filter}] (source s): the speaker cut
+  // out on a flat bg, in black and white (mono) or as a black shape (silhouette), hard in and out (thuan-aime's hook on
+  // cream and her face-tracking HUD). Mix captions take ink there. prepare mattes these spans.
+  const ISO = spec.iso || [], isoAt = t => ISO.find(i => t >= i.from - .01 && t < i.to);
+  const isoFilt = i => i ? i.filter || (i.mode === 'silhouette' ? 'brightness(0)' : 'grayscale(1) contrast(1.12) brightness(1.04)') : 'none';
   const brollOn = (b, t) => t >= b.from - .05 && t <= b.to + .2;
   const brollA = (b, t) => {
     if (!brollOn(b, t)) return 0;
@@ -105,8 +135,11 @@ export async function boot() {
     return Math.min(1, pin * 1.3) * (1 - pout);
   };
   const needs = t => {
-    const out = frames.cam ? [camURL(t)] : [];   // paper-only (silent) shorts have no camera frames
-    if (cutOn(t)) out.push(cutURL(t));
+    // decode only what is drawn: no camera frame on full-paper frames (camera() returns at seam >= H - 1) when nothing else
+    // at t can read R.cam (no card, no window move, no actor, only overlay scenes within the 1 s draw margin)
+    const camSkip = !CARD && !actors.length && !trAt(t) && seamAt(t) >= H - 1 && !scenes.some(s => s.type !== 'overlay' && t > s.from - 1 && t < (s.to ?? 1e9) + 1);
+    const out = frames.cam && !camSkip ? [camURL(t)] : [];   // paper-only (silent) shorts have no camera frames
+    if (cutOn(t) || behOn(t) || isoAt(t)) out.push(cutURL(t));
     if (cf && t >= cf.from - .05 && t <= cf.to + 1.5) out.push(cutURL(cf.from));
     const vn = spec.vanish;
     if (vn?.plate && t >= vn.from - .05 && t <= (vn.backAt ?? vn.to) + (vn.back ?? .45) + .05) out.push(cutURL(t), cutURL(vn.from), '/p/frames/plate.jpg');
@@ -277,6 +310,7 @@ export async function boot() {
     // a full-screen B-roll hides the camera card: the line reads as over video (white words, soft shadow), never the
     // straddle's ink half with its paper outline nor the ink look of bare paper; the stack takes its full-camera look
     const onB = brolls.some(b => brollA(b, t) > .5);
+    if (MIX) return mixCaption(c, t);
     if (STACK || c.stack) return stackCaption(c, t, onB ? 0 : seam);
     let { y, pin } = capRest(t, seam), ga = 1;
     if (!pin && mv) y = lerp(capRest(t, mv.from).y, capRest(t, mv.to).y, mv.p);
@@ -409,6 +443,155 @@ export async function boot() {
         ctx.filter = 'none';
         if (TALL !== 1) ctx.restore();
         if (k !== 1) ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+  // 'mix' (thuan-aime): every phrase is its own little poster, built word by word. Ordinary words take captions.base (a
+  // look of captions.looks, default 'sans': Montserrat 700, as said) in captions.color; the phrase's key word (a
+  // captions.marks hit, else an emph word, else its longest content word of captions.keyMin letters, default 5) sits alone
+  // on its own line, captions.big times bigger (default 2), in the look captions.cycle gives that phrase (default
+  // ['serif']: one look for every unmarked key word; give several to rotate). captions.marks [[word or source s, look]]:
+  // that word (normalised text, or the word starting within .15 s of the time) always takes that look and is a key word.
+  // Built-in looks (measured on thuan.aime.academy): sans, serif (Playfair 700 italic), caps (Archivo 900 condensed, tall),
+  // gold (Playfair 800 italic, her 5-stop vertical gold, brown outline: money and reward words), lien (caps in a brighter
+  // gold, extruded, pops from .4: the CTA word), claude (Nunito 900 coral #CD6C50, inline, icon if captions.claudeIcon),
+  // rsans (Nunito 900 italic: energy words), yellow (#EBCC34 Montserrat 900, inline: numbers), glow (light blue halo),
+  // strike (caps struck through in red #C1474C: the thing you drop).
+  // A look: {font, weight, italic, upper, stretch, tall (height x), fill ('#hex'), stops ([[at, '#hex'], ...] vertical
+  // gradient), stroke ('#hex' outline), extrude ('#hex', px down), glow ('#hex'), icon (project image before the word),
+  // size (x the line size), inline (stays on the small line, at size x captions.size), pop (scales in from .4),
+  // strike ('#hex': a line drawn through the word, strikeDelay s after it is said, default .3), join (block words of this
+  // look said one after the other share one line while it fits: her « QUE JE BOUGE, » built word by word), fit (px: the
+  // block word is scaled up or down to the frame width minus 2 x fit, negative bleeds off the edges: « lumineuses »),
+  // enter ('rise' | 'blur': this look's own entry), glowFor (s: the glow halo holds that long once the word is said,
+  // then fades out over .35 s), swap (look names: the whole line redraws in each in turn, every s apart (default .2),
+  // re-centred, blurred at each change, and holds the last: « le style change »), wrap (px: a small line holding this
+  // look wraps there instead of captions.smallW), bounce (the word builds letter by letter, letter s apart (default .04):
+  // each letter comes in small and low and springs up into place: « dynamiques »)}.
+  // More built-ins: ital (Montserrat 900 italic), capsline (caps with join), swap (inline, ital/sans/ital/sans/ital then
+  // serif), bounce (Nunito 900 italic letters). captions.phraseSpans [[a, b]] (source s): those words are one phrase,
+  // never split (e.g. « et que à chaque fois / QUE JE BOUGE, » on one poster).
+  // Entry: captions.enter 'rise' (default) = grey to color and up .18em over ~3 frames, 'blur' = blur in. The phrase blurs
+  // out over .18 s. Middle of the block: captions.fullY (default 760), captions.yKeys [[t, y]] per phrase; captions.anchor
+  // 'bottom' = those y are the block's BOTTOM edge, so every poster overlaps the head by the same amount whatever its height. Pair it with
+  // spec.behindSpans to put the words behind the head; inside a spec.iso span the words take its ink, no shadow.
+  const MIX = CNAME === 'mix';
+  const GOLD = [[0, '#ECCF9B'], [.2, '#E3C564'], [.45, '#A9802F'], [.7, '#CDAA55'], [1, '#E5CA7C']];
+  const MLOOKS = { sans: { font: 'Montserrat', weight: 700 }, serif: { font: 'Playfair Display', weight: 700, italic: true },
+    caps: { font: 'Archivo', weight: 900, stretch: 'extra-condensed', upper: true, tall: 1.2 },
+    gold: { font: 'Playfair Display', weight: 800, italic: true, stops: GOLD, stroke: '#836233' },
+    lien: { font: 'Archivo', weight: 900, upper: true, stretch: 'condensed', stops: [[0, '#FDE7A7'], [.55, '#AF802A'], [1, '#EECE79']], extrude: '#A58443', pop: true },
+    claude: { font: 'Nunito', weight: 900, fill: '#CD6C50', inline: true, size: 1.5, icon: cap.claudeIcon },
+    rsans: { font: 'Nunito', weight: 900, italic: true, size: .8 },
+    yellow: { font: 'Montserrat', weight: 900, fill: '#EBCC34', inline: true, size: 1.7 },
+    glow: { font: 'Montserrat', weight: 900, italic: true, fill: '#FFFFFF', glow: '#7788BC', fit: -8, enter: 'blur', glowFor: .55 },
+    ital: { font: 'Montserrat', weight: 900, italic: true },
+    capsline: { font: 'Archivo', weight: 900, stretch: 'extra-condensed', upper: true, tall: 1.2, join: true, stops: [[0, '#E5DFD5'], [1, '#FFFFFF']] },
+    swap: { font: 'Montserrat', weight: 800, inline: true, size: 1.9, wrap: 1000, swap: ['ital', 'sans', 'ital', 'sans', 'ital', 'serif'], every: .2 },
+    bounce: { font: 'Nunito', weight: 900, italic: true, size: 1.1, bounce: true },
+    strike: { font: 'Archivo', weight: 900, stretch: 'extra-condensed', upper: true, tall: 1.2, strike: '#C1474C' }, ...(cap.looks || {}) };
+  const MICON = new Map();
+  if (MIX) {
+    for (const L of Object.values(MLOOKS)) {
+      await document.fonts.load(`${L.italic ? 'italic ' : ''}${L.weight || 800} 40px ${K.famCss(L.font || 'Montserrat')}`).catch(() => {});
+      if (L.icon && !MICON.has(L.icon)) MICON.set(L.icon, await fetch('/p/' + L.icon).then(r => r.ok ? r.blob() : null).then(b => b && createImageBitmap(b)).catch(() => null));
+    }
+  }
+  const MCYC = cap.cycle || ['serif'], MBIG = cap.big || 2, MSW = cap.smallW ?? 760, mixCache = new Map();
+  const MMARK = (cap.marks || []).map(([k, look]) => [typeof k === 'number' ? k : normW(k), look]);
+  const mixFont = (L, sz) => { ctx.font = `${L.italic ? 'italic ' : ''}${L.weight || 800} ${sz}px ${K.famCss(L.font || 'Montserrat')}`; ctx.fontStretch = L.stretch || 'normal'; ctx.letterSpacing = (L.track ?? (L.upper ? -.01 : -.025)) * sz + 'px'; };
+  function mixLayout(c) {
+    let L = mixCache.get(c.start); if (L) return L;
+    const ci = chunks.indexOf(c), markOf = w => MMARK.find(([k]) => typeof k === 'number' ? Math.abs(w.start - k) < .15 : normW(w.text) === k)?.[1];
+    const hasKey = c.words.some(w => markOf(w) || w.emph);
+    const auto = hasKey || cap.auto === false ? null : c.words.reduce((b, w) => { const n = normW(w.text); return n.length >= (cap.keyMin ?? 5) && !STOP.has(n) && (!b || n.length > normW(b.text).length) ? w : b; }, null);
+    const lines = []; let cur = null; ctx.save();
+    const maxW = W - 2 * (cap.margin ?? 70);
+    for (const [wi, w] of c.words.entries()) {
+      const mk = markOf(w), key = !!mk || w.emph || w === auto, lk = MLOOKS[mk || (key ? MCYC[ci % MCYC.length] : cap.base || 'sans')] || MLOOKS.sans;
+      const text = lk.upper ? bare(w.text).toUpperCase() : bare(w.text), ic = lk.icon && MICON.get(lk.icon);
+      const block = key && !lk.inline;
+      let sz = CS * (lk.size || 1) * (block ? MBIG : 1); mixFont(lk, sz);
+      let wd = ctx.measureText(text).width + (ic ? sz * .95 : 0);
+      const last = lines.at(-1), jl = block && lk.join && last?.join === lk && last.items.at(-1).w === c.words[wi - 1] ? last : null;
+      if (jl) {   // join: same look, next word, same size, while it fits
+        const jsz = jl.items[0].sz, sp = jsz * .22; mixFont(lk, jsz); const jw = ctx.measureText(text).width;
+        if (jl.width + sp + jw <= maxW) { jl.items.push({ w, text, lk, sz: jsz, x: jl.width + sp, wd: jw, ic }); jl.width += sp + jw; continue; }
+      }
+      if (block) { const k = lk.fit != null ? (W - 2 * lk.fit) / wd : Math.min(1, maxW / wd); sz *= k; wd *= k; lines.push({ h: sz * .9 * (lk.tall || 1), items: [{ w, text, lk, sz, x: 0, wd, ic }], width: wd, join: lk.join ? lk : null }); cur = null; continue; }
+      const sp = CS * .26;
+      if (!cur || cur.width + sp + wd > (lk.wrap ?? MSW)) lines.push(cur = { h: CS * 1.02, items: [], width: -sp });
+      cur.h = Math.max(cur.h, sz * .92); cur.width += sp; cur.items.push({ w, text, lk, sz, x: cur.width, wd, ic }); cur.width += wd;
+    }
+    // swap: one layout per look of the list (each family has its own widths), the line re-centred on each
+    for (const l of lines) {
+      const sw = l.items.find(it => it.lk.swap)?.lk; if (!sw) continue;
+      l.swap = sw; l.swap0 = l.items.find(it => it.lk.swap).w.start;
+      l.alt = sw.swap.map(name => {
+        let x = 0; const xs = [], looks = [];
+        for (const [i, it] of l.items.entries()) {
+          const lk2 = it.lk.swap ? MLOOKS[name] || it.lk : it.lk; mixFont(lk2, it.sz);
+          if (i) x += CS * .26; xs.push(x); looks.push(lk2); x += ctx.measureText(it.text).width;
+        }
+        return { xs, looks, width: x };
+      });
+    }
+    ctx.restore();
+    let y = 0; const gap = CS * .12; for (const l of lines) { l.y = y; y += l.h + gap; }
+    L = { lines, h: y - gap }; mixCache.set(c.start, L); return L;
+  }
+  function mixCaption(c, t) {
+    const vEnd = Math.min(c.stop, c.next - c.end > .55 ? c.end + .25 : c.next), po = clamp((t - (vEnd - .18)) / .18);
+    if (po >= 1) return;
+    const iso = isoAt(t);
+    const L = mixLayout(c), yk = (cap.yKeys || []).reduce((v, k) => c.start >= k[0] - .01 ? k[1] : v, null), top = (yk ?? cap.fullY ?? 760) - L.h * (cap.anchor === 'bottom' ? 1 : .5);
+    ctx.save(); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; const ga = ctx.globalAlpha;
+    for (const l of L.lines) {
+      // swap: which look of the list is showing, and how close to a change (blurred across it)
+      let sk = -1, sblur = 0;
+      if (l.alt) { const ev = l.swap.every ?? .2, n = l.alt.length, u = Math.max(0, t - l.swap0) / ev; sk = Math.min(n - 1, Math.floor(u));
+        const f = u - Math.floor(u), near = Math.min(sk > 0 ? f : 1, sk < n - 1 ? 1 - f : 1); sblur = clamp(1 - near / .3); }
+      const x0 = W / 2 - (sk >= 0 ? l.alt[sk].width : l.width) / 2;
+      for (const [ii, it0] of l.items.entries()) {
+        const it = sk >= 0 ? { ...it0, lk: l.alt[sk].looks[ii], x: l.alt[sk].xs[ii] } : it0;
+        const { lk, sz } = it, d = t - it.w.start + .03, RISE = (lk.enter || cap.enter || 'rise') === 'rise';
+        const p = cap.snap || lk.bounce ? +(d >= 0) : RISE ? E.out(clamp(d / .1)) : S(d + .01, 26); if (p <= .002) continue;
+        const tall = lk.tall || 1, base = top + l.y + l.h - (tall > 1 ? sz * .1 : sz * .2), x = x0 + it.x, cx = x + it.wd / 2, cy = base - sz * .35;
+        const k = (lk.pop ? lerp(.4, 1, E.out(clamp(d / .2))) : RISE ? 1 : lerp(1.06, 1, p)), dy = RISE ? (1 - p) * sz * .18 : 0;
+        const bl = (RISE ? 0 : (1 - p) * sz * .12) + po * sz * .1 + (it0.lk.swap ? sblur * sz * .09 : 0), fl = [];
+        ctx.save(); ctx.globalAlpha = ga * Math.min(1, p * (RISE ? 1 : 1.5)) * (1 - po);
+        if (bl > .3) fl.push(`blur(${bl.toFixed(2)}px)`); if (p < 1 && !iso) fl.push(`saturate(${p.toFixed(2)}) brightness(${lerp(.55, 1, p).toFixed(2)})`);
+        if (fl.length) ctx.filter = fl.join(' ');
+        ctx.translate(cx, cy + dy); ctx.scale(k, k * tall); ctx.translate(-cx, -cy - (tall - 1) * (base - cy) / tall);
+        let tx = x;
+        if (it.ic) { const ih = sz * .78; ctx.drawImage(it.ic, x, base - ih * .92, ih, ih); tx += sz * .95; }
+        mixFont(lk, sz);
+        const sh = iso ? 0 : cap.shadow ?? .45;
+        if (sh) { ctx.shadowColor = `rgba(0,0,0,${sh})`; ctx.shadowBlur = sz * .22; ctx.shadowOffsetY = sz * .03; }
+        const gk = lk.glow ? lk.glowFor != null ? 1 - clamp((d - lk.glowFor) / .35) : 1 : 0;
+        if (gk > 0) { const a0 = ctx.globalAlpha; ctx.globalAlpha = a0 * gk; ctx.shadowOffsetY = 0; ctx.fillStyle = lk.glow; ctx.shadowColor = lk.glow;
+          for (const b of lk.glowFor != null ? [.7, .28] : [.5]) { ctx.shadowBlur = sz * b; ctx.fillText(it.text, tx, base); }
+          ctx.globalAlpha = a0; if (sh) { ctx.shadowColor = `rgba(0,0,0,${sh})`; ctx.shadowBlur = sz * .22; ctx.shadowOffsetY = sz * .03; } }
+        if (lk.extrude) { ctx.fillStyle = lk.extrude; const n = Math.round(sz * .045); for (let e = n; e >= 1; e--) ctx.fillText(it.text, tx, base + e); ctx.shadowColor = 'transparent'; }
+        if (lk.stops) { const g = ctx.createLinearGradient(0, base - sz * .74, 0, base + sz * .04); for (const [o, col] of lk.stops) g.addColorStop(o, col); ctx.fillStyle = g; }
+        else ctx.fillStyle = iso ? iso.ink || '#191207' : lk.fill || cap.color || '#FFFFFF';
+        if (lk.bounce) {   // letter by letter: each one in small and low, springing up into place (easeOutBack)
+          const step = lk.letter ?? .04, chars = [...it.text];
+          for (const [li, ch] of chars.entries()) {
+            const q = clamp((d - li * step) / .12); if (q <= 0) break;
+            const c1 = 1.70158, bo = 1 + (c1 + 1) * Math.pow(q - 1, 3) + c1 * Math.pow(q - 1, 2);
+            const lx = tx + ctx.measureText(chars.slice(0, li).join('')).width, s2 = lerp(.45, 1, bo);
+            ctx.save(); ctx.translate(lx, base + (1 - bo) * sz * .32); ctx.scale(s2, s2); ctx.fillText(ch, 0, 0); ctx.restore();
+          }
+        } else ctx.fillText(it.text, tx, base);
+        if (lk.stroke) { ctx.shadowColor = 'transparent'; ctx.lineWidth = Math.max(1.5, sz * .012); ctx.strokeStyle = lk.stroke; ctx.lineJoin = 'round'; ctx.strokeText(it.text, tx, base); }
+        // strike: a line drawn left to right over the word (~4 frames, lk.strikeDelay after it is said), rising ~6 degrees
+        const sp2 = lk.strike ? clamp((d - (lk.strikeDelay ?? .3)) / .13) : 0;
+        if (sp2 > 0) { const tw = it.wd - (it.ic ? sz * .95 : 0), y0 = base - sz * .28, rise = tw * Math.tan(6 * Math.PI / 180);
+          ctx.shadowColor = 'transparent'; ctx.filter = 'none'; ctx.strokeStyle = lk.strike; ctx.lineWidth = Math.max(4, sz * .07); ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.moveTo(tx - sz * .06, y0 + rise / 2); ctx.lineTo(tx - sz * .06 + (tw + sz * .12) * sp2, y0 + rise / 2 - rise * sp2); ctx.stroke(); }
+        ctx.restore();
       }
     }
     ctx.restore();
@@ -577,11 +760,14 @@ export async function boot() {
 
   // ---- camera
   const eyes = spec.cam?.eyes || [600, 400], [, , CW, CHh] = spec.cam?.crop || [0, 0, 1200, 1080];
+  // cam.panKeys [[t, dx, w?]]: reframe sideways (dx in crop px, + = the window moves right, the speaker goes left) so a
+  // gesture out of the 9:16 window shows (thuan-aime: the logo in his open hand). w >= 60 = a hard reframe, like a cut.
+  const PAN = spec.cam?.panKeys?.length ? [[0, 0], ...spec.cam.panKeys] : null, panAt = t => PAN ? track(t, PAN, 9) : 0;
   const camFit = (t, seam) => {
     const full = 1 - clamp(seam / 760), R = camRect(seam), z = zoomAt(t) * lerp(spec.cam?.splitZoom ?? 1.2, 1, full);
     const s = Math.max(R.w / CW, R.h / CHh) * z, bias = lerp(FR ? .37 : .32, .36, full);   // framed: a bit more headroom in the shorter card
     const y0 = clamp(R.y + R.h * bias - eyes[1] * s, R.y + R.h - CHh * s, R.y);
-    return { s, x0: clamp(R.x + R.w / 2 - eyes[0] * s, R.x + R.w - CW * s, R.x), y0 };
+    return { s, x0: clamp(R.x + R.w / 2 - (eyes[0] + panAt(t)) * s, R.x + R.w - CW * s, R.x), y0 };
   };
   // where a standard cutout stands on the paper (eyes at x, feet of the frame at bottom)
   const cutT = c => { const s = c.scale || 1.15; return { s, x0: (c.x ?? W / 2) - eyes[0] * s, y0: (c.bottom ?? H) - CHh * s }; };
@@ -879,13 +1065,26 @@ export async function boot() {
       camera(R.cam, t, seam, cut && cutImg);
       if (stdCuts.length) cutout(cutImg, t);
       orbit(t, seam, cutImg);
+      const iso = isoAt(t);
+      if (iso && cutImg) { const T = camT(t, seam); ctx.save(); ctx.fillStyle = iso.bg || '#E8DFD0'; ctx.fillRect(0, 0, W, H); ctx.filter = isoFilt(iso); ctx.drawImage(cutImg, T.x0, T.y0, CW * T.s, CHh * T.s); ctx.restore(); }
     }
-    for (const s of scenes) if (s.layer === 'over' && t > s.from - 1 && t < (s.to ?? 1e9) + 1) SCENES[s.type]?.draw(R, s, t);
+    for (const s of scenes) if (s.layer === 'over' && !(s.front && behOn(t)) && t > s.from - 1 && t < (s.to ?? 1e9) + 1) SCENES[s.type]?.draw(R, s, t);
   }
   // quick fade + settle in (a cut that breathes), slow push while it plays, quick fade out
   // 'top' scenes: like 'over', but drawn above the full-screen B-roll (an animation that must stay on a B-roll cover)
   let R_last = null;
-  function tops(t) { if (R_last) for (const s of scenes) if (s.layer === 'top' && t > s.from - 1 && t < (s.to ?? 1e9) + 1) SCENES[s.type]?.draw(R_last, s, t); }
+  function tops(t) { if (R_last) for (const s of scenes) if (s.layer === 'top' && !(s.front && behOn(t)) && t > s.from - 1 && t < (s.to ?? 1e9) + 1) SCENES[s.type]?.draw(R_last, s, t); }
+  // behindSpans: the person over everything drawn so far (camera framing, clipped to the camera), then the front scenes
+  function behind(t, imgs, seam) {
+    if (!behOn(t)) return;
+    const cutImg = imgs.get(cutURL(t));
+    if (cutImg && !brolls.some(b => brollA(b, t) > .5)) {
+      const T = camT(t, seam); ctx.save(); ctx.globalAlpha = 1; ctx.filter = isoFilt(isoAt(t));
+      if (seam > 4) { ctx.beginPath(); ctx.rect(0, camRect(seam).y, W, H); ctx.clip(); }
+      ctx.drawImage(cutImg, T.x0, T.y0, CW * T.s, CHh * T.s); ctx.restore();
+    }
+    if (R_last) for (const s of scenes) if (s.front && t > s.from - 1 && t < (s.to ?? 1e9) + 1) SCENES[s.type]?.draw(R_last, s, t);
+  }
   function fullBroll(t, imgs) { brollOnly(t, imgs); tops(t); }
   function brollOnly(t, imgs) {
     for (const b of brolls) {
@@ -928,7 +1127,41 @@ export async function boot() {
     }
     ctx.restore();
   }
-  async function render(t) { await compose(t); if (GL.length) glitch(t); }
+  // spec.fx {keys: [[t, {blur, bright, warm, sat, bloom}]]}: a whole-frame lens pass keyed in time (thuan-aime): blur px
+  // (a defocus, the blur-in of the open), bright (1 = none), warm (sepia 0-1), sat (1 = none), bloom (0-1: a blurred
+  // brighter copy screened on top = glow / overexposed flash). Values ease (smoothstep) between keys, a missing value is
+  // neutral, nothing is applied before the first key or after the last. Captions and scenes are in the pass too.
+  const FXK = spec.fx?.keys || [], FX0 = { blur: 0, bright: 1, warm: 0, sat: 1, bloom: 0 };
+  let fxA;
+  function fxAt(t) {
+    if (!FXK.length || t < FXK[0][0] || t > FXK[FXK.length - 1][0]) return null;
+    let i = 0; while (i < FXK.length - 2 && t >= FXK[i + 1][0]) i++;
+    const [ta, a] = FXK[i], [tb, b] = FXK[Math.min(i + 1, FXK.length - 1)], q = tb > ta ? clamp((t - ta) / (tb - ta)) : 1, p = q * q * (3 - 2 * q);
+    const o = {}; for (const k in FX0) o[k] = lerp(a[k] ?? FX0[k], b[k] ?? FX0[k], p); return o;
+  }
+  function lens(t) {
+    const f = fxAt(t);
+    if (!f || (f.blur < .2 && Math.abs(f.bright - 1) < .005 && f.warm < .005 && Math.abs(f.sat - 1) < .005 && f.bloom < .005)) return;
+    const cw = canvas.width, ch = canvas.height, px = cw / W;
+    if (!fxA) { const c = document.createElement('canvas'); c.width = cw; c.height = ch; fxA = c.getContext('2d'); }
+    fxA.globalCompositeOperation = 'copy'; fxA.filter = 'none'; fxA.drawImage(canvas, 0, 0);
+    const m = f.blur * px * 3;   // drawn a little bigger so the blur never pulls the transparent edge in
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    const fl = [];
+    if (f.blur >= .2) fl.push(`blur(${(f.blur * px).toFixed(2)}px)`);
+    if (Math.abs(f.bright - 1) >= .005) fl.push(`brightness(${f.bright.toFixed(3)})`);
+    if (f.warm >= .005) fl.push(`sepia(${f.warm.toFixed(3)})`);
+    if (Math.abs(f.sat - 1) >= .005) fl.push(`saturate(${f.sat.toFixed(3)})`);
+    ctx.filter = fl.join(' ') || 'none';
+    ctx.drawImage(fxA.canvas, -m, -m, cw + 2 * m, ch + 2 * m);
+    if (f.bloom >= .005) {
+      ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = Math.min(1, f.bloom);
+      ctx.filter = `blur(${(30 * px).toFixed(1)}px) brightness(1.25) sepia(.35)`;
+      ctx.drawImage(fxA.canvas, -90 * px, -90 * px, cw + 180 * px, ch + 180 * px);
+    }
+    ctx.restore();
+  }
+  async function render(t) { await compose(t); if (GL.length) glitch(t); if (FXK.length) lens(t); }
   async function compose(t) {
     const urls = needs(t); imgCap = Math.max(imgCap, urls.length * (AHEAD + 2) + 16);
     const w0 = performance.now(), imgs = new Map(await Promise.all(urls.map(async u => [u, await load(u)])));
@@ -945,7 +1178,7 @@ export async function boot() {
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
     if (CARD) { frame(t, CARD.y, imgs); fullBroll(t, imgs); return captions(t, CARD.y); }
     const tr = trAt(t);
-    if (!tr) { frame(t, seamAt(t), imgs); fullBroll(t, imgs); return captions(t, seamSmooth(t)); }
+    if (!tr) { frame(t, seamAt(t), imgs); fullBroll(t, imgs); captions(t, seamSmooth(t)); return behind(t, imgs, seamAt(t)); }
     // window: the paper stays still at the split seam, the camera card opens over it (margins and corners bulge mid-move)
     const sA = seamAt(t, { i: tr.i, p: 0 }), sB = seamAt(t, { i: tr.i, p: 1 }), p = tr.p, cam = imgs.get(camURL(t));
     const split = sA || sB, top = lerp(sA, sB, p), open = 1 - top / split, bump = Math.sin(Math.PI * p), m = 34 * bump, r = 56 * bump;

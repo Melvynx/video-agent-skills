@@ -162,7 +162,8 @@ export async function buildAudio(proj, raw) {
     for (let i = Math.max(0, i0 - ed); i < Math.min(N, i1 + ed); i++) DR[i] = Math.min(DR[i], dd + (1 - dd) * (1 - clamp(Math.min((i - i0 + ed) / ed, (i1 + ed - i) / ed)))); }
 
   // ---- sum + master
-  const fadeIn = Math.round(.02 * SR), fadeOut = Math.round(.35 * SR), Mx = [new Float32Array(N), new Float32Array(N)];
+  // mix.fadeOut: the master fade at the very end (s, default .35); ~0 for a body glued to a CTA where the bed carries on
+  const fadeIn = Math.round(.02 * SR), fadeOut = Math.max(1, Math.round(Math.max(.006, mixCfg.fadeOut ?? .35) * SR)), Mx = [new Float32Array(N), new Float32Array(N)];
   for (let c = 0; c < 2; c++) for (let i = 0; i < N; i++) {
     const f = Math.min(1, i / fadeIn, (N - i) / fadeOut);
     Mx[c][i] = (V[i] + BED[c][i] * gb * DK[i] * DR[i] + FX[c][i] * gf + SF[c][i]) * f;

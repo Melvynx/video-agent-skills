@@ -41,6 +41,8 @@ export function captionChunks(words, cfg = {}) {
   const maxW = cfg.maxWords ?? 3, maxC = cfg.maxChars ?? 16, gap = cfg.gap ?? .35;
   // cfg.scaleKeys (captions drawn k times bigger from t on): such a line holds k times fewer characters
   const scaleAt = t => (cfg.scaleKeys || []).reduce((v, k) => t >= k[0] ? k[1] : v, 1);
+  // cfg.phraseSpans [[a, b]] (short time): the words said between a and b are one phrase, never cut, never joined to a neighbour
+  const spanOf = t => (cfg.phraseSpans || []).findIndex(([a, b]) => t >= a - .02 && t < b);
   const chunks = []; let cur = null, prev = null;
   for (const w of merged) {
     if (hidden(w.start)) { cur = null; prev = null; continue; }
@@ -48,13 +50,14 @@ export function captionChunks(words, cfg = {}) {
     const text = (cfg.lower && !w.rep ? w.text.toLowerCase() : w.text).replace(/[.,;:]+$/, '').replace(/^["«“]|["»”]$/g, '');
     if (!text) { prev = w; continue; }   // a lone ':' or '.' token: no word, but it still breaks the line
     const word = { text, start: w.start, end: w.end, emph: emph.has(norm(text)) };
-    const brk = !cur || !cfg.phrase && (cur.words.length >= maxW || cur.chars + 1 + text.length > maxC / scaleAt(cur.words[0]?.start ?? w.start))
+    const si = spanOf(w.start), ps = prev ? spanOf(prev.start) : -1;
+    const brk = si >= 0 || ps >= 0 ? !cur || si !== ps : !cur || !cfg.phrase && (cur.words.length >= maxW || cur.chars + 1 + text.length > maxC / scaleAt(cur.words[0]?.start ?? w.start))
       || /[.,!?;:]$/.test(prev?.text || '') || w.start - prev.end > gap;
-    if (brk) { cur = { words: [], chars: 0 }; chunks.push(cur); }
+    if (brk) { cur = { words: [], chars: 0, fixed: si >= 0 }; chunks.push(cur); }
     cur.chars += (cur.words.length ? 1 : 0) + text.length;
     cur.words.push(word); prev = w;
   }
-  if (cfg.phrase) chunks.splice(0, chunks.length, ...chunks.flatMap(c => phraseSplit(c.words, maxW, maxC / scaleAt(c.words[0].start))));
+  if (cfg.phrase) chunks.splice(0, chunks.length, ...chunks.flatMap(c => c.fixed ? [c] : phraseSplit(c.words, maxW, maxC / scaleAt(c.words[0].start))));
   chunks.forEach((c, i) => { c.start = c.words[0].start; c.end = c.words.at(-1).end; c.next = chunks[i + 1]?.start ?? Infinity; });
   // a line never runs into a hide span after it (a word ending in a cut can map past a spec.inserts card)
   for (const c of chunks) c.stop = Math.min(Infinity, ...(cfg.hide || []).map(([a]) => a).filter(a => a > c.start));
@@ -103,9 +106,11 @@ export function typing(display, words, t0, t1) {
 const TIME_KEY = /^(at|from|to|until)$|(At|From|To)$/;
 export function mapSpec(spec, m) {
   const walk = (v, k) => {
+    if (k === 'cam' && v?.panKeys) return { ...v, panKeys: walk(v.panKeys, 'panKeys') };   // cam.panKeys (source s), the rest of cam is pixels
     if (k === 'cut' || k === 'tighten' || k === 'media' || k === 'cam') return v;
     if (typeof v === 'number' || (typeof v === 'string' && /^(p\+|o[+-]|i\d+\+)[\d.]+$/.test(v))) return TIME_KEY.test(k) ? m(v) : v;
     if (Array.isArray(v)) {
+      if (k === 'marks') return v.map(e => [typeof e[0] === 'number' ? m(e[0]) : e[0], ...e.slice(1)]);   // captions.marks [[word or source s, look]]
       if (/keys$/i.test(k)) return v.map(e => [m(e[0]), ...e.slice(1).map(x => walk(x, ''))]);
       if (k === 'hide' || k === 'bleep' || k === 'thump' || /spans$/i.test(k)) return v.map(([a, b, ...r]) => [m(a), m(b), ...r]);
       return v.map(x => walk(x, ''));

@@ -34,6 +34,9 @@ export async function boot() {
   K.initSheet(ctx);
   const back = document.createElement('canvas'); back.width = canvas.width; back.height = canvas.height;   // blur swaps: the outgoing frame
   const backCtx = back.getContext('2d', { alpha: false }), mainCtx = ctx;
+  let sideCtx = null;   // spec.side: the sharp slid copy, masked by its feather (made on first use, with alpha)
+  // paper.texture (bg 'velvet'): the real velvet image under the grid, as in runtime.js (without it the procedural velvet came out dark and cloudy)
+  if (style.paper?.texture) { const b = await fetch('/p/' + style.paper.texture).then(r => r.ok ? r.blob() : null).catch(() => null); if (b) K.setTexture(await createImageBitmap(b)); }
   const BG = K.makeBackground(Math.round(OW * scale), Math.round(OH * scale), scale);   // native res, drawn back at OWxOH
 
   // ---- image cache (LRU of decoded bitmaps)
@@ -267,6 +270,68 @@ export async function boot() {
       ctx.drawImage(back, w / 2 - w * k / 2, h / 2 - h * k / 2, w * k, h * k); ctx.restore();
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
     } else base(x, dx);
+    // backdrop.spans (or .keys) [[from, to]]: the frame below (camera, paper) blurs and dims, so a small card floats over the
+    // speaker instead of a full paper board (style velvet-glass). Ramps in over backdrop.in s from `from`, out over
+    // backdrop.out s from `to`; drawn slightly enlarged so the blur never pulls the frame edges in.
+    const BDS = spec.backdrop, BDL = BDS?.spans || BDS?.keys;   // spans [[from, to]]: both times follow the cuts (keys: only from)
+    if (BDL?.length) {
+      let a = 0; const fi = BDS.in ?? .45, fo = BDS.out ?? .4, sm = v => { v = clamp(v); return v * v * (3 - 2 * v); };
+      for (const [f, e] of BDL) a = Math.max(a, sm((t - f) / fi) * (1 - sm((t - e) / fo)));
+      if (a > .002) {
+        const w = canvas.width, h = canvas.height, k = 1 + .05 * a;
+        backCtx.setTransform(1, 0, 0, 1, 0, 0); backCtx.globalAlpha = 1; backCtx.filter = 'none'; backCtx.drawImage(canvas, 0, 0);
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.filter = `blur(${(a * (BDS.blur ?? 26) * scale).toFixed(2)}px) brightness(${(1 - a * (BDS.dim ?? .3)).toFixed(3)}) saturate(${(1 - a * .2).toFixed(3)})`;
+        ctx.drawImage(back, w / 2 - w * k / 2, h / 2 - h * k / 2, w * k, h * k); ctx.restore();
+        ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      }
+    }
+    // side.spans (or .keys) [[from, to]] (style velvet-glass SIDE): the frame blurs and dims as with backdrop, and a sharp copy of it
+    // slides right by side.dx px with a light zoom around the eyes (side.zoom = the total with the camera zoom, never below
+    // it), feathered into the blur between side.feather [x0, x1]: the face sits on the right third, the content ('over'
+    // scenes) on the blurred left. Full camera layout only. Ramps in over side.in s, out over side.out s (px at 1920x1080).
+    const SDS = spec.side, SDL = SDS?.spans || SDS?.keys;
+    if (SDL?.length) {
+      let a = 0; const sm = v => { v = clamp(v); return v * v * (3 - 2 * v); };
+      for (const [f, e] of SDL) a = Math.max(a, sm((t - f) / (SDS.in ?? .5)) * (1 - sm((t - e) / (SDS.out ?? .4))));
+      if (a > .002) {
+        const w = canvas.width, h = canvas.height;
+        if (!sideCtx) { const c = document.createElement('canvas'); c.width = w; c.height = h; sideCtx = c.getContext('2d'); }
+        backCtx.setTransform(1, 0, 0, 1, 0, 0); backCtx.globalAlpha = 1; backCtx.filter = 'none'; backCtx.drawImage(canvas, 0, 0);
+        const fit = camFit(t, 0), ex = (fit.x0 + eyes[0] * fit.s) * scale, ey = (fit.y0 + eyes[1] * fit.s) * scale;
+        const zc = track(t, zoomKeys, 9) * punch(t), k = 1 + (Math.max(1, (SDS.zoom ?? 1.08) / zc) - 1) * a, nx = ex + (SDS.dx ?? 430) * scale * a;
+        // the blurred copy slides with the sharp one (anchored on the same eyes, enlarged just enough to cover the left
+        // edge): a still blurred copy showed a second face during the in / out ramps
+        const kb = 1 + ((SDS.dx ?? 430) * scale / Math.max(ex, 1) + .1) * a;
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.filter = `blur(${(a * (SDS.blur ?? 26) * scale).toFixed(2)}px) brightness(${(1 - a * (SDS.dim ?? .32)).toFixed(3)}) saturate(${(1 - a * .2).toFixed(3)})`;
+        ctx.drawImage(back, nx - ex * kb, ey - ey * kb, w * kb, h * kb); ctx.filter = 'none';
+        // the feather rides in with the slide (off the left edge at a 0): the face never crosses a fixed blur zone on the ramps
+        const [F0, F1] = SDS.feather ?? [1000, 1200], f0 = lerp(-(F1 - F0), F0, a), f1 = lerp(0, F1, a);
+        const g = sideCtx.createLinearGradient(f0 * scale, 0, f1 * scale, 0);
+        g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,1)');
+        sideCtx.setTransform(1, 0, 0, 1, 0, 0); sideCtx.globalCompositeOperation = 'source-over'; sideCtx.clearRect(0, 0, w, h);
+        sideCtx.drawImage(back, nx - ex * k, ey - ey * k, w * k, h * k);
+        sideCtx.globalCompositeOperation = 'destination-in'; sideCtx.fillStyle = g; sideCtx.fillRect(0, 0, w, h);
+        sideCtx.globalCompositeOperation = 'source-over';
+        ctx.drawImage(sideCtx.canvas, 0, 0); ctx.restore();
+        ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      }
+    }
+    // glass.spans (or .keys) [[from, to, x, y, w, h, r]] (style velvet-glass BOTTOM): a frosted panel, the frame blurred and dimmed
+    // inside a rounded rect while the rest stays sharp; the component draws the panel's border and content on top, on the
+    // same rect. Fades in over glass.in s, out over glass.out s (px at 1920x1080).
+    const GLS = spec.glass, GLL = GLS?.spans || GLS?.keys;
+    if (GLL?.length) for (const [f, e, gx, gy, gw, gh, gr = 14] of GLL) {
+      const sm = v => { v = clamp(v); return v * v * (3 - 2 * v); }, a = sm((t - f) / (GLS.in ?? .35)) * (1 - sm((t - e) / (GLS.out ?? .3)));
+      if (a <= .002) continue;
+      backCtx.setTransform(1, 0, 0, 1, 0, 0); backCtx.globalAlpha = 1; backCtx.filter = 'none'; backCtx.drawImage(canvas, 0, 0);
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.beginPath(); ctx.roundRect(gx * scale, gy * scale, gw * scale, gh * scale, gr * scale); ctx.clip();
+      ctx.globalAlpha = a; ctx.filter = `blur(${((GLS.blur ?? 22) * scale).toFixed(2)}px) brightness(${(1 - (GLS.dim ?? .42)).toFixed(3)}) saturate(.8)`;
+      ctx.drawImage(back, 0, 0); ctx.restore();
+      ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    }
     ctx.save();   // 'over' scenes draw in output px (1920x1080), whatever the layout
     for (const s of scenes) if (s.layer === 'over' && t > s.from - 1 && t < (s.to ?? 1e9) + 1) SCENES[s.type]?.draw(R, s, t);
     ctx.restore();

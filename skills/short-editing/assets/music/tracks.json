@@ -80,5 +80,54 @@
     "desc": "Vrai morceau de Mattia Turzo (pas généré), repéré sur un reel de bradfordmarais le 2026-10-28",
     "dur": 188.9,
     "source": "https://www.youtube.com/watch?v=U8I43Pge_b8"
+  },
+  {
+    "id": "now-or-never",
+    "name": "Now or Never",
+    "mood": "song",
+    "desc": "Vrai morceau, Tkandz x CXSPER, instrumental, motivational (pas généré), repéré sur le reel DeHilziNINA de maxcreates.mp4 le 2026-11-10",
+    "dur": 125.4,
+    "source": "https://www.youtube.com/watch?v=Dy6iD-aTVHY"
+  },
+  {
+    "id": "elbm",
+    "name": "Every Living Breathing Moment (ELBM)",
+    "mood": "song",
+    "desc": "Vrai morceau, Grant Steller, storytelling piano (pas généré), repéré sur le reel DeHilziNINA de maxcreates.mp4 le 2026-11-10",
+    "dur": 106.2,
+    "source": "https://www.youtube.com/watch?v=Cq54DnQQ4h4"
+  },
+  {
+    "id": "evergreen",
+    "name": "Evergreen (tiktok)",
+    "mood": "song",
+    "desc": "Vrai morceau, Richy Mitch & The Coal Miners, TikTok version loop + instrumental, hopeful (pas généré), repéré sur le reel DeHilziNINA de maxcreates.mp4 le 2026-11-10",
+    "dur": 131.2,
+    "source": "https://www.youtube.com/watch?v=yXKSgcjcp64"
+  },
+  {
+    "id": "daisies",
+    "name": "Daisies",
+    "mood": "song",
+    "desc": "Vrai morceau, Justin Bieber, instrumental, vibey / happy (pas généré), repéré sur le reel DeHilziNINA de maxcreates.mp4 le 2026-11-10",
+    "dur": 176.5,
+    "source": "https://www.youtube.com/watch?v=ydkAglYiAb0"
+  },
+  {
+    "id": "runaway",
+    "name": "Runaway",
+    "mood": "song",
+    "desc": "Vrai morceau, Kanye West, instrumental, dramatic (pas généré), repéré sur le reel DeHilziNINA de maxcreates.mp4 le 2026-11-10",
+    "dur": 350.0,
+    "source": "https://www.youtube.com/watch?v=fxdJInWWGtU"
+  },
+  {
+    "id": "me-and-the-devil",
+    "name": "Me and the Devil",
+    "mood": "song",
+    "bpm": 89,
+    "desc": "Vrai morceau de Soap&Skin (pas généré), instrumental, sombre / piano, repéré sur le reel DePNgrmToh9 de ashokreddyai le 2026-11-26 (le reel le joue depuis 25.5 s)",
+    "dur": 184.0,
+    "source": "https://www.youtube.com/watch?v=PV_ORMlWjqw"
   }
 ]

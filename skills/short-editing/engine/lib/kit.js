@@ -7,7 +7,7 @@ const QS = typeof location !== 'undefined' ? new URLSearchParams(location.search
 export const W = +QS?.get('w') || 1080, H = +QS?.get('h') || 1920;
 const WD = W, HD = H;
 
-// Strict palette: paper, ink, one blue (codelynx.dev/aibuilder --primary #258eff). Grays are ink tints.
+// Strict palette: paper, ink, one blue (#258eff). Grays are ink tints.
 export const C = {
   paper: '#F1EEE6', sheet: '#FCFBF8', ink: '#14161B', ink2: '#5C5F68', ink3: '#A19F98',
   line: '#E3DED3', blue: '#258EFF', blue2: '#1D6FD6', tint: '#E6F0FD', dim: '#D8D3C7', white: '#FFFFFF',
@@ -24,6 +24,9 @@ let TOOTH = 0;   // embossed paper relief (style.paper.tooth): 0 = none (default
 let TCELL = 2.5, WAVES = null, MOTTLE = null;
 let LOGOS = 'lift';   // logo finish (style.paper.logos): 'lift' = raised soft shadow, 'flat' = no shadow, crisp hairline edge
 let DEPTH = 1;   // shadow strength (style.paper.depth): 0 = flat, 1 = default, 2 = deep (ambient shadow, sheets lit from above, light falloff)
+let TEXTURE = null;   // style.paper.texture, set by runtime boot (setTexture): the velvet background image
+export const setTexture = b => { TEXTURE = b; };
+let PAPER_GRID = null;   // style.paper.grid {pitch (108), alpha (.13), width (1.5), color (white)}: the line grid of bg 'velvet'
 let DOTS = null;   // style.paper.dots {pitch (40), r (2), alpha (.07), color (white)}: a faint dot grid on the background (lemondedumarketing's dark split panel)
 let BG = 'paper';   // background (style.paper.bg): 'paper' = textured sheet with a warm vignette, 'clean' = flat light gradient + a soft accent glow,
 // 'flat' = the paper color alone (no grain, relief or vignette: a solid poster color like the nico-slowdown orange),
@@ -43,6 +46,7 @@ export function setTheme(t = {}) {
   if (t.logos) LOGOS = t.logos;
   if (t.bg) BG = t.bg;
   if (t.dots) DOTS = t.dots === true ? {} : t.dots;
+  if (t.grid) PAPER_GRID = t.grid;
   if (t.shadow) SH = DROP = EDGE = String(t.shadow);
 }
 // CSS font shorthand needs quotes around a family with digits or dashes
@@ -153,8 +157,8 @@ function dotGrid(x, W, H) {   // paper.dots: centered grid, so the dots sit symm
   for (let y = y0; y < H; y += p) for (let i = x0; i < W; i += p) { x.moveTo(i + r, y); x.arc(i, y, r, 0, 2 * Math.PI); }
   x.fill(); x.restore();
 }
-// res = device pixels per layout px: format 'youtube' renders --scale 2 (4K) and needs the page painted at native size,
-// a 1920x1080 page stretched 2x reads as blurry, dirty paper (review 2026-10-06).
+// res = device pixels per layout px: a --scale 2 render (the YouTube 4K of before 30/11/2026; every video is 1080p since) needs
+// the page painted at native size, a 1920x1080 page stretched 2x reads as blurry, dirty paper (review 2026-10-06).
 export function makeBackground(W = WD, H = HD, res = 1) {   // any size (format 'youtube' paints a 1920x1080 page behind its 1080 stage)
   if (BG === 'clean') return cleanBackground(W, H);
   if (BG === 'velvet') return velvetBackground(W, H, res);
@@ -174,7 +178,7 @@ export function makeBackground(W = WD, H = HD, res = 1) {   // any size (format 
 
 // velvet: the full screens of the velvet-orange preset (Nico's VELVET look, 2026-11-06): the paper
 // color (#F25500, or white) with a coarse felt grain, a soft light from the top, a darker edge and a faint 108 px grid
-function velvetBackground(W, H, res = 1) {
+function velvetProcedural(W, H, res = 1) {
   const c = new OffscreenCanvas(W, H), x = c.getContext('2d'), r = rng(41), LT = lum(C.paper) > .6;
   x.fillStyle = C.paper; x.fillRect(0, 0, W, H);
   const cw = Math.ceil(W / 3), ch = Math.ceil(H / 3), b = new OffscreenCanvas(cw, ch), bx = b.getContext('2d'), bd = bx.createImageData(cw, ch);
@@ -192,6 +196,25 @@ function velvetBackground(W, H, res = 1) {
   for (let i = 0; i < W; i += p) x.fillRect(i, 0, 2, H);
   for (let j = 0; j < H; j += p) x.fillRect(0, j, W, 2);
   return c;
+}
+
+// velvet (style.paper.bg 'velvet'): with style.paper.texture (an image of the style's assets/, e.g. a white or a red velvet photo)
+// the texture cover-fitted + the grid of style.paper.grid; without a texture, the procedural felt of velvetProcedural (white or orange paper)
+function velvetBackground(W, H, res = 1) {
+  if (!TEXTURE) return velvetProcedural(W, H, res);
+  const c = new OffscreenCanvas(W, H), x = c.getContext('2d');
+  const k = Math.max(W / TEXTURE.width, H / TEXTURE.height), tw = TEXTURE.width * k, th = TEXTURE.height * k;
+  x.fillStyle = C.paper; x.fillRect(0, 0, W, H); x.drawImage(TEXTURE, (W - tw) / 2, (H - th) / 2, tw, th);
+  velvetGrid(x, W, H, res); return c;
+}
+
+// the preset's grid: 2 px white lines at 10 % every 108 px from the top-left corner (CSS linear-gradient tiles)
+function velvetGrid(x, W, H, res = 1) {
+  const G = PAPER_GRID || {}, pitch = (G.pitch || 108) * res, lw = (G.width || 2) * res;
+  x.save(); x.globalAlpha = G.alpha ?? .1; x.fillStyle = G.color || '#FFFFFF';
+  for (let i = 0; i < W; i += pitch) x.fillRect(i, 0, lw, H);
+  for (let y = 0; y < H; y += pitch) x.fillRect(0, y, W, lw);
+  x.restore();
 }
 
 // clean: white at the top and bottom, the paper tint in the middle, a wide soft glow of the accent behind the camera card

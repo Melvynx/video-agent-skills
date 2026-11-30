@@ -24,7 +24,7 @@ const sha = f => crypto.createHash('sha1').update(fs.readFileSync(f)).digest('he
 const slugOf = proj => path.basename(proj).replace(/^short-/, '');
 
 // profile (LOCAL only): $SHORT_EDITING_HOME, else the nearest .short-editing/ in the start folder or a parent, home excluded
-const HOME = start => expand(process.env.SHORT_EDITING_HOME || (s => { for (let d = s; d !== path.dirname(d); d = path.dirname(d)) if (d !== os.homedir() && fs.existsSync(path.join(d, '.short-editing'))) return path.join(d, '.short-editing'); return path.join(s, '.short-editing'); })(path.resolve(start)));
+const HOME = start => expand(process.env.SHORT_EDITING_HOME || (s => { for (let d = s; d !== path.dirname(d); d = path.dirname(d)) if (d !== os.homedir() && (fs.existsSync(path.join(d, '.short-editing')) || fs.existsSync(path.join(d, 'video-agent')))) return path.join(d, fs.existsSync(path.join(d, '.short-editing')) ? '.short-editing' : 'video-agent'); return path.join(s, '.short-editing'); })(path.resolve(start)));
 function styleDir(home, name) {
   const dir = path.join(home, 'styles');
   if (!name) { const d = readJSON(path.join(home, 'style.json'))?.default; if (typeof d === 'string') return path.join(dir, d); throw new Error(`no default style in ${home}/style.json, pass --style <name>`); }

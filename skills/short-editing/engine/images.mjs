@@ -26,7 +26,7 @@ const argv = process.argv.slice(2);
 const flag = (k, d) => { const i = argv.indexOf('--' + k); return i < 0 ? d : (argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : true); };
 const expand = p => p && path.resolve(String(p).replace(/^~(?=$|\/)/, os.homedir()));
 // profile (LOCAL only): $SHORT_EDITING_HOME, else the nearest .short-editing/ in cwd or a parent, home folder excluded
-const HOME = expand(process.env.SHORT_EDITING_HOME || (s => { for (let d = s; d !== path.dirname(d); d = path.dirname(d)) if (d !== os.homedir() && fs.existsSync(path.join(d, '.short-editing'))) return path.join(d, '.short-editing'); return path.join(s, '.short-editing'); })(process.cwd()));
+const HOME = expand(process.env.SHORT_EDITING_HOME || (s => { for (let d = s; d !== path.dirname(d); d = path.dirname(d)) if (d !== os.homedir() && (fs.existsSync(path.join(d, '.short-editing')) || fs.existsSync(path.join(d, 'video-agent')))) return path.join(d, fs.existsSync(path.join(d, '.short-editing')) ? '.short-editing' : 'video-agent'); return path.join(s, '.short-editing'); })(process.cwd()));
 const CODEX_HOME = expand(process.env.CODEX_HOME || '~/.codex'), GEN = path.join(CODEX_HOME, 'generated_images');
 const log = (...a) => console.log(...a);
 const slug = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'image';

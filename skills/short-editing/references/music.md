@@ -1,6 +1,13 @@
 # Music for shorts
 
-Every short gets one bed from the library in `assets/music/`. These are 8 calm tension beds, kept by ear out of 18 generated styles. They are generated in code, so there are no rights to clear and they cost nothing. Each runs about 2 min 30 and is mastered at -16 LUFS. `tracks.json` lists the id, name, bpm, desc and dur of each one. To listen to one: `open <skill>/assets/music/<id>.mp3`.
+Every short gets one track from the library in `assets/music/`: the creator's real trend songs (`mood: "song"`) and 8 calm tension beds made by Claude, kept by ear out of 18 generated styles (`mood: "tension"`). Which one per platform: the rule below. The beds are generated in code, so there are no rights to clear and they cost nothing. Each runs about 2 min 30 and is mastered at -16 LUFS. `tracks.json` lists the id, name, bpm, desc and dur of each one. Never play a bed: check one with a spectrogram or `earshot sheet`.
+
+## Which music, per platform (the creator, 2026-11-29)
+
+« Les musiques hype, c'est beaucoup mieux » (after the 10 shorts of 2026-11-28 got one), and « YouTube utilise toujours les musiques créées par Claude, sans copyright, pour éviter de se faire ban ».
+
+- **Instagram (the short folder itself) and TikTok (`variants/tiktok`)**: a real trend song by default, `mood: "song"` in `tracks.json` (`now-or-never`, `elbm`, `evergreen`, `daisies`, `runaway`, `credits-song`, `prateria`, `me-and-the-devil`), picked by the vibe of the video with the song table below. Check the song covers the whole video from its `offset`, keep the style's music level under the voice, and rotate: never the song of the previous short. A tension bed only when no song fits, said in one line.
+- **YouTube, Shorts (`variants/short`) and long-form videos**: ALWAYS a music made by Claude, without copyright: a bed of this library (`mood: "tension"`) or the generated score. Never a real song, even when the Insta version has one: a claim or a strike on the channel is not worth it. The `short` variant sets its own tension bed in its spec (`music: { bed: '<id>', offset }`), picked with the bed tables below.
 
 ```js
 music: { bed: '<id>', offset: <s> },   // resolves to <skill>/assets/music/<id>.mp3 on any machine
@@ -11,7 +18,20 @@ music: { bed: '<id>', offset: <s> },   // resolves to <skill>/assets/music/<id>.
 - Use the generated score (no `bed`, no `src`) only when the short needs its `music.breaks` drum drops or the `pause` tape stop, since a library bed does neither. Also use it when the creator asks for it.
 - Long-form (`format: 'youtube'`): `music: { chapters: [[at, '<id>'], ...] }` (SOURCE s) plays one bed per chapter, with a 2 s crossfade centred on each `at`. Without it, one bed runs the whole video.
 - Paid ads keep the stock `tension-ad.mp3` (see scene-library `music`).
-- Real songs added by the creator sit in the same folder (`mood: "song"` in `tracks.json`, kept by `music.mjs` when it re-renders the beds). Use one only when the creator asks for it, never as a default pick: it is someone else's music, so Instagram, TikTok or YouTube may mute the video or claim it. `credits-song`: « Credits Song for My Death » by vivivivivi, 92 BPM, 2 min 51, mastered at -16 LUFS, found on a capitain.ai reel (2026-10-28) that plays it from 1.6 s, so `offset: 1.6` gives the same start. `prateria`: « Prateria » by Mattia Turzo, 108 BPM, 3 min 09, mastered at -16 LUFS, found on a bradfordmarais reel (2026-10-28) that plays it from 3.1 s (`offset: 3.1`).
+- Real songs added by the creator sit in the same folder (`mood: "song"` in `tracks.json`, kept by `music.mjs` when it re-renders the beds). They are the default of the Instagram and TikTok versions (rule above) and never go on YouTube: it is someone else's music, so YouTube may claim the video or strike the channel. `credits-song`: « Credits Song for My Death » by vivivivivi, 92 BPM, 2 min 51, mastered at -16 LUFS, found on a capitain.ai reel (2026-10-28) that plays it from 1.6 s, so `offset: 1.6` gives the same start. `prateria`: « Prateria » by Mattia Turzo, 108 BPM, 3 min 09, mastered at -16 LUFS, found on a bradfordmarais reel (2026-10-28) that plays it from 3.1 s (`offset: 3.1`).
+- `me-and-the-devil`: « Me and the Devil » by Soap&Skin, instrumental (YouTube upload PV_ORMlWjqw, the reel's music stem matches it at corr 0.85-0.9), dark piano, ~89 BPM, 3 min 04, mastered at -16 LUFS, found on the ashokreddyai reel DePNgrmToh9 (Vox-style collage animation, 2026-10-08, noted 2026-11-26, sound named « Original audio », identified with Shazam) that plays it from 25.5 s (`offset: 25.5`).
+- Viral songs added 2026-11-10 (`now-or-never`, `elbm`, `evergreen`, `daisies`, `runaway` in `assets/music/`, `mood: "song"`, instrumental versions from YouTube mastered at -16 LUFS, sources in `tracks.json`, mp3 gitignored; the Instagram and TikTok default, rule above): list from the maxcreates.mp4 reel DeHilziNINA (811k views, 2026-10-05, « My most used viral songs based on vibe », noted 2026-11-10). His caption: look each one up on YouTube exactly as named and add « instrumental » to the search so the audio has no singing.
+
+  | Song (search as named) | Vibe | Use for |
+  |---|---|---|
+  | Now or Never | Motivational | Push, discipline, « fais-le maintenant » |
+  | ELBM | Storytelling | Stories, confessions, behind the scenes |
+  | Evergreen (tiktok) | Hopeful | Good news, progress, a lesson that ends well |
+  | Daisies | Vibey / Happy | Light tips, casual, fun |
+  | Runaway | Dramatic | Warnings, big reveals, drama |
+  | Credits Song for My Death (`credits-song`) | Melancholic, calm | Burn-out, failures, honest reflections, long confessions |
+  | Me and the Devil (`me-and-the-devil`) | Dark piano | Dark truths told calmly, a scandal, what nobody says |
+  | Prateria (`prateria`) | Light, 108 BPM | Upbeat walkthroughs (listen once before picking it) |
 - The beds stay calm under the voice on purpose. Busy AI-generated tracks were tested and rejected as too dynamic under a voice, so never swap in one of those.
 
 ## Pick by what the viewer should feel at the hook

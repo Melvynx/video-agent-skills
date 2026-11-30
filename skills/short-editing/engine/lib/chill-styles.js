@@ -561,3 +561,30 @@ STYLES['remy-beat'] = {
     S.part({ db: -18, rv: .2, dl: .3, fx: B => filt(B, 'hp', 500) }, B => S.play('pluck', [P], 2, (t, m, len, v) => syn(B, t, m, len, .6 * v, .15, { cut: 1300, env: 1.4, dk: 20, q: 1.2, sus: 0, rel: .08 })));
   },
 };
+
+// Minimal trap / R&B bed for the thuan-aime style (@thuan.aime.academy, her demucs stems): only an 808 kick and a
+// gliding 808 sub in C, no hats, no snare, no melody. 83 BPM on a straight 16th grid (hum 0), kicks on steps 0, 6, 10
+// (0, 3, 6, 10 on bars 1 and 4 of each 8), the sub slides C2 -> C1 over 0.8 s and stops before the step-10 kick, so every bar ends
+// on a ~1 s hole like hers; bar 8 of each 8 drops its downbeat (her 2.2 s drop-outs), every 4th bar ends on a C-Bb-G-C pickup.
+// Deterministic and whole-bar: 8-bar phrases loop sample for sample (styles/thuan-aime/assets/music/beat.wav is cut from it).
+STYLES['808-min'] = {
+  name: '808 minimal', mood: 'calme grave', desc: 'Kick 808 et sub 808 qui glisse en do mineur, rien dans les aigus, trous dans le pattern',
+  bpm: 83, cb: 1, swing: .5, hum: 0, tone: 8000, air: 0, tail: 2,
+  prog: [{ b: 24, v: [48, 51, 55] }],
+  form: [['a', 32, 'drums bass']],
+  parts(S) {
+    const { beat, at } = S, q = beat / 4, KK = { f0: 95, f1: 37, pd: 22, dk: 6, dr: 1.5 }, G = { dr: 1.6, rel: .12, gl: 12, gt: .8 };
+    const kicks = b => b.k % 8 === 7 ? [6, 10] : b.k % 8 === 0 || b.k % 8 === 3 ? [0, 3, 6, 10] : [0, 6, 10];
+    S.part({ db: -6, fx: B => filt(B, 'lp', 5000) }, B => S.each('drums', b => {
+      for (const s of kicks(b)) kick(B, at(b, s / 4), s === 0 ? 1 : s === 3 ? .6 : .85, KK);
+      kick(B, at(b, 2), .12, KK); // her ghost thump on step 8, ~22 dB under the kick
+    }));
+    S.part({ db: -10.5, fx: B => filt(B, 'lp', 300) }, B => S.each('bass', b => {
+      const c = b.ch.b;
+      const fill = b.k % 4 === 3;
+      if (b.k % 8 === 7) sub(B, at(b, 1.5), c, 1.5 * q, .85, G); // the drop-out bar: the sub comes back with the step-6 kick
+      else sub(B, at(b, 0), c, (fill ? 7.5 : 8.5) * q, 1, G);
+      if (fill) [[2, c + 12], [2.5, c + 10], [3, c + 7], [3.5, c + 12]].forEach(([p, m]) => sub(B, at(b, p), m, 1.7 * q, .8, { ...G, gl: 2, gt: .12 }));
+    }));
+  },
+};

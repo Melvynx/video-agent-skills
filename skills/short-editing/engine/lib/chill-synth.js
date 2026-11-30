@@ -105,9 +105,9 @@ export function pad(B, t0, t1, notes, o = {}) {
 }
 
 // ---------- bass and leads ----------
-export function sub(B, t, m, len, vel = .8, { att = .012, rel = .09, dr = 1.6 } = {}) {
+export function sub(B, t, m, len, vel = .8, { att = .012, rel = .09, dr = 1.6, gl = 0, gt = .5 } = {}) { // gl: 808 slide, starts gl semitones up and falls to m over gt s
   const f = hz(m), o = new Osc(0), k = Math.tanh(dr);
-  W(B, t, len + rel * 4, 0, s => Math.tanh(dr * o.sin(f)) / k * vel * .5 * (s < att ? smooth(s / att) : 1) * (s > len ? Math.exp(-(s - len) / rel) : 1));
+  W(B, t, len + rel * 4, 0, s => Math.tanh(dr * o.sin(gl ? f * Math.pow(2, gl * (1 - smooth(s / gt)) / 12) : f)) / k * vel * .5 * (s < att ? smooth(s / att) : 1) * (s > len ? Math.exp(-(s - len) / rel) : 1));
 }
 
 export function upright(B, t, m, len, vel = .7, pan = 0) {

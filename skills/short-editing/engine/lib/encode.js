@@ -11,13 +11,12 @@ export function installEncoder(canvas, render, PERF) {
     const body = new Blob(u.buf), url = `${u.sink}?n=${u.out}${end ? '&end=1' : ''}`; u.buf = []; u.size = 0;
     post = post.then(() => fetch(url, { method: 'POST', body }));
   };
-  window.encodeStart = (f, bitrate) => {
-    fps = f; k = 0; err = null; units = []; post = Promise.resolve();
-    // nobody looks at this page: a hidden canvas is not composited after every frame (same pixels, checked by hash of
-    // the VideoFrame on 180 frames; -0.7 ms of image wait per frame, benchmark 2026-10-21)
-    canvas.style.display = 'none';
-    for (const key in PERF) PERF[key] = 0;
-    enc = new VideoEncoder({
+  // fresh (perUnit): a new encoder for every unit, so the bytes of a unit never depend on which worker encoded it or what
+  // it encoded before (rate-control state): the mp4 is the same whatever the stealing. The previous encoder drains in the
+  // background (flush, then close) while the next unit already renders.
+  let cfg = null, perUnit = false, drains = [];
+  const make = () => {
+    const e = new VideoEncoder({
       // outputs come back with the timestamp of their frame: k = the worker's frame counter, which unit it belongs to
       output: c => {
         const i = Math.round(c.timestamp * fps / 1e6), u = units.find(u => i >= u.k0 && i < u.k0 + u.n); if (!u) return;
@@ -26,12 +25,22 @@ export function installEncoder(canvas, render, PERF) {
       },
       error: e => err = e,
     });
-    enc.configure({ codec: 'avc1.640034', width: canvas.width, height: canvas.height, bitrate, framerate: fps, bitrateMode: 'variable',
-      latencyMode: 'quality', hardwareAcceleration: /Mac/.test(navigator.userAgent) ? 'prefer-hardware' : 'no-preference', avc: { format: 'annexb' } });
+    e.configure(cfg); return e;
+  };
+  window.encodeStart = (f, bitrate, fresh) => {
+    fps = f; k = 0; err = null; units = []; post = Promise.resolve(); perUnit = !!fresh; drains = [];
+    // nobody looks at this page: a hidden canvas is not composited after every frame (same pixels, checked by hash of
+    // the VideoFrame on 180 frames; -0.7 ms of image wait per frame, benchmark 2026-10-21)
+    canvas.style.display = 'none';
+    for (const key in PERF) PERF[key] = 0;
+    cfg = { codec: 'avc1.640034', width: canvas.width, height: canvas.height, bitrate, framerate: fps, bitrateMode: 'variable',
+      latencyMode: 'quality', hardwareAcceleration: /Mac/.test(navigator.userAgent) ? 'prefer-hardware' : 'no-preference', avc: { format: 'annexb' } };
+    enc = perUnit ? null : make();
   };
   // frames [a, b): returns once they are all submitted (the encoder keeps running while the CLI sends the next unit)
   window.encodeUnit = async (a, b, sink) => {
     const T0 = performance.now(); units.push({ sink, k0: k, n: b - a, out: 0, buf: [], size: 0 });
+    if (perUnit) { if (enc) { const o = enc; drains.push(o.flush().then(() => o.close())); } enc = make(); }
     for (let n = a; n < b; n++) {
       if (err) throw err;
       const r0 = performance.now(); await render(n / fps);
@@ -45,7 +54,7 @@ export function installEncoder(canvas, render, PERF) {
     PERF.total += performance.now() - T0; PERF.frames += b - a;
   };
   window.encodeEnd = async () => {
-    const f0 = performance.now(); await enc.flush(); if (err) throw err;
+    const f0 = performance.now(); await enc.flush(); await Promise.all(drains); drains = []; if (err) throw err;
     for (const u of units) send(u, true);   // only if the encoder dropped a frame: the CLI checks the count
     units = []; await post; enc.close(); enc = null;
     PERF.flush = performance.now() - f0; PERF.total += PERF.flush;
