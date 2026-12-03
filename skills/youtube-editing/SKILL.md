@@ -17,7 +17,7 @@ The goal is a simple video that is good to watch: nothing left that wastes the v
 | `split` | the screen on the left, the face on the right | the screen still matters but they talk about it: explaining what we see, reacting to a result, telling how it was made |
 | `cam` | the face big | nothing useful on screen: the intro, the outro, a new part or a new idea told out loud, a story, an opinion, a call to action |
 
-The full views (`screen`, `cam`) fill the frame edge to edge, square corners, no white border; the white background and the rounded corners only show in `split` and around the small face square. Each change glides (size, position and corners eased over 0.6 s). No captions, no words on screen, no music, no sound effects, no zoom.
+The full views (`screen`, `cam`) fill the frame edge to edge, square corners, no white border; the white background and the rounded corners only show in `split` and around the small face square. Each change glides (size, position and corners eased over 0.6 s). No captions, no music, no zoom. On top, a few **motion cards** (step 5b): in the split, the screen card shows a simple dark card instead (a title, a list, a number), each line arriving on its word with a soft pop.
 
 Everything runs on their computer with Node 20+ and ffmpeg. The words come from ElevenLabs Scribe when they have a key (`ELEVENLABS_API_KEY` in `video-agent/.env`: it hears every retake and false start), else from the `short-editing` skill's whisper.cpp (free, offline), so that skill must be installed next to this one. `<skill>` below = this skill's folder, `<skills>` = the folder that holds both.
 
@@ -68,6 +68,7 @@ node <skill>/scripts/youtube.mjs plan video-agent/edits/youtube-<slug>
 
 It measures the sound and the screen (about 1 min for 15 min), then writes `files/plan.json` and `files/transcript.md` (one line per sentence with its time and its view). What it cuts on its own:
 
+- **Before the first word and after the last one**: fixing the mic, sitting down, reaching for the stop button. A sound with no word in it (a bump, a clap, the chair) is never kept, anywhere.
 - **Silences, from the sound itself** (not from the word timings, which smear over pauses): the voice regions with 0.07 s before and 0.12 s after, so no pause longer than about 0.3 s stays. `pause` in `plan.json` (default 0.15) = the gap under which two voice regions stay joined.
 - **Filler words** said alone ("euh", "heu", "um", "uh"...), with the breath around them. `"fillers": false` keeps them.
 - **Silent demos** (the screen moves, nobody talks: typing, a page loading, an AI generating): kept up to 3 s, longer ones keep their first and last 1.5 s.
@@ -100,6 +101,22 @@ The draft views come from what moves on the screen. Fix them by hand in `views` 
 5. A change sits on the first word of the sentence that triggers it. No shot under 4 s. Every video with screen content uses all three views; a cam stretch of a minute or more gets a split in the middle when the screen shows something related.
 
 Look at the screen before deciding (`ffmpeg -i "<screen>" -vf "fps=1/15,scale=320:180,tile=8x8" -frames:v 1 video-agent/.tmp/screen.png`): a static or empty screen is never worth `screen`.
+
+## 5b. Motion cards (a few, simple)
+
+When they say something that has no picture on the screen (a claim, a list they count out loud, a number), show it in a card instead of a bare split. Add to `motion` in `plan.json` (camera times; the view is `split` for the whole card whatever `views` says):
+
+```json
+"motion": [
+  { "at": 13.7, "to": 30.3, "kind": "title", "title": "Canva, Figma…", "sub": "devenus *obsolètes*", "subAt": 25.3 },
+  { "at": 30.3, "to": 38.1, "kind": "list", "title": "L'IA génère", "items": [{ "text": "Menus de restaurant", "at": 32.4 }, { "text": "Carrousels", "at": 33.7 }] },
+  { "at": 61.6, "to": 66.7, "kind": "number", "value": "90 %", "label": "des images faites par l'IA" }
+]
+```
+
+- `title` (one short line, a `sub` arriving on its word), `list` (2 to 4 short items, each on the word that says it: `find` gives the time), `number` (counts up to its value, a `label` under it). `*word*` = the word in orange.
+- Few words: 2 to 5 per line, what they SAY, never a sentence copied whole. One card per idea, 4 s at least, about one card a minute at most. Never on a demo: when the screen shows the real thing, show the screen.
+- `render` captures each card from `templates/card.html` with the short-editing engine (Chrome, about 2 s per second of card, only the cards that changed), lays it over the screen picture and adds a soft pop on each line.
 
 ## 6. Render
 

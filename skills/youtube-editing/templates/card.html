@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<!-- One motion card of the simple YouTube edit, shown in the split view in place of the screen.
+     youtube.mjs writes window.CONFIG first: { kind: "title" | "list" | "number", title, sub, items: [{ text, at }], value, label, at0, w, h }
+     (times in seconds from the start of the card). The page draws its whole state at t in window.setT(t): no CSS
+     transition, no timer, so every captured frame is exact. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #1B1D22; }
+  body { font-family: 'Inter', -apple-system, 'Segoe UI', sans-serif; color: #F4F2ED; -webkit-font-smoothing: antialiased; }
+  #bg { position: absolute; inset: 0;
+    background:
+      radial-gradient(120% 90% at 30% 20%, rgba(255,255,255,.07), rgba(255,255,255,0) 60%),
+      linear-gradient(rgba(255,255,255,.055) 2px, transparent 2px) 0 0 / 108px 108px,
+      linear-gradient(90deg, rgba(255,255,255,.055) 2px, transparent 2px) 0 0 / 108px 108px,
+      #1B1D22; }
+  #stage { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 170px; box-sizing: border-box; gap: 64px; transform-origin: 40% 50%; }
+  .in { will-change: opacity, filter, transform; }
+  .title { font-size: 140px; font-weight: 700; line-height: 1.08; letter-spacing: -0.025em; }
+  .in em { font-style: normal; color: #DF572E; }
+  .sub { font-size: 88px; font-weight: 500; color: #B9BEC8; line-height: 1.25; letter-spacing: -0.01em; }
+  .list { display: flex; flex-direction: column; gap: 34px; }
+  .item { display: flex; align-items: center; gap: 44px; font-size: 100px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; }
+  .num { flex: none; width: 128px; height: 128px; border-radius: 64px; background: #DF572E; color: #fff; font-size: 72px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  .big { font-size: 400px; font-weight: 800; letter-spacing: -0.05em; line-height: .95; font-variant-numeric: tabular-nums; }
+  .big span { color: #DF572E; }
+  .label { font-size: 100px; font-weight: 600; color: #B9BEC8; letter-spacing: -0.015em; line-height: 1.2; }
+</style>
+</head>
+<body>
+<div id="bg"></div>
+<div id="stage"></div>
+<script>
+const C = window.CONFIG || { kind: 'title', title: 'Titre', sub: 'Sous-titre' };
+const stage = document.getElementById('stage');
+const el = (cls, html) => { const d = document.createElement('div'); d.className = cls + ' in'; d.innerHTML = html; stage.appendChild(d); return d; };
+const esc = s => String(s ?? '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])).replace(/\*([^*]+)\*/g, '<em>$1</em>');
+const beats = [];   // [element, arrival time, dims when the next one arrives]
+const T0 = C.at0 ?? 0.15;
+if (C.kind === 'list') {
+  if (C.title) beats.push([el('title', esc(C.title)), T0, false]);
+  const list = document.createElement('div'); list.className = 'list'; stage.appendChild(list);
+  (C.items || []).forEach((it, i) => {
+    const d = document.createElement('div'); d.className = 'item in';
+    d.innerHTML = `<div class="num">${i + 1}</div><div>${esc(it.text)}</div>`; list.appendChild(d);
+    beats.push([d, Math.max(T0 + (C.title ? .35 : 0) , it.at ?? T0 + .35 * (i + 1)), true]);
+  });
+} else if (C.kind === 'number') {
+  const m = /^(\D*)([\d.,\s]+)(.*)$/.exec(String(C.value ?? '0')) || ['', '', String(C.value), ''];
+  const big = el('big', ''); big.dataset.pre = m[1]; big.dataset.n = m[2].replace(/\s/g, ''); big.dataset.suf = m[3];
+  beats.push([big, T0, false]);
+  if (C.label) beats.push([el('label', esc(C.label)), T0 + .3, false]);
+} else {
+  beats.push([el('title', esc(C.title)), T0, false]);
+  if (C.sub) beats.push([el('sub', esc(C.sub)), C.subAt ?? T0 + .35, false]);
+}
+const clamp = x => x < 0 ? 0 : x > 1 ? 1 : x;
+const out3 = x => 1 - Math.pow(1 - x, 3);
+const items = beats.filter(b => b[2]);
+window.setT = t => {
+  // the whole card drifts very slowly (2 % over 10 s): alive, never moving
+  stage.style.transform = `scale(${1 + 0.002 * t})`;
+  for (const [d, at, dims] of beats) {
+    const k = out3(clamp((t - at) / 0.5));
+    let o = k;
+    if (dims) {   // a list item dims a little once the next one is said
+      const next = items.find(b => b[1] > at);
+      if (next) o *= 1 - 0.45 * out3(clamp((t - next[1]) / 0.4));
+    }
+    d.style.opacity = o.toFixed(3);
+    d.style.filter = `blur(${(14 * (1 - k)).toFixed(2)}px)`;
+    d.style.transform = `translateY(${(28 * (1 - k)).toFixed(1)}px)`;
+    if (d.dataset.n !== undefined) {   // a number counts up to its value in 0.8 s
+      const raw = d.dataset.n, target = parseFloat(raw.replace(',', '.')) || 0, dec = (raw.split(/[.,]/)[1] || '').length;
+      const v = target * out3(clamp((t - at) / 0.8));
+      const s = v.toFixed(dec).replace('.', raw.includes(',') ? ',' : '.');
+      d.innerHTML = `${esc(d.dataset.pre)}${s}<span>${esc(d.dataset.suf)}</span>`;
+    }
+  }
+};
+window.setT(0);
+window.READY = true;
+</script>
+</body>
+</html>

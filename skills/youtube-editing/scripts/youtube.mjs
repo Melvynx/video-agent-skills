@@ -3,7 +3,7 @@
 // Three views only, picked by what is said: `screen` (the screen big, the camera as a small rounded square bottom left),
 // `split` (screen left, camera right), `cam` (the camera big). Rounded cards with a soft shadow, the views glide into
 // each other (size and position eased over 0.6 s), silences cut from the sound itself, filler words and the hand-written
-// cuts (retakes, mistakes, asides) removed, voice at -14 LUFS. No captions, no text, no music. Always 1080p.
+// cuts (retakes, mistakes, asides) removed, voice at -14 LUFS. No captions, no music. Always 1080p.
 // Node 20+ and ffmpeg only, macOS, Windows and Linux. Words: ElevenLabs Scribe with a key, else whisper.cpp (short-editing).
 // Render: segments in parallel, the Apple hardware encoder when there, YUV all along, masks drawn by Node.
 //
@@ -13,7 +13,9 @@
 //   node youtube.mjs render <dir> [--draft] [--from <s>] [--to <s>]
 //   node youtube.mjs stills <dir>
 //   node youtube.mjs review <dir>
-//   node youtube.mjs find <dir> <words said>      (prints when they are said, camera time)
+//   node youtube.mjs find <dir> <words said>      (prints when they are said, camera time and video time)
+// Motion cards (optional): plan.json `motion` = a title, a list or a number shown in the split view in place of the screen,
+// each beat arriving on its word with a soft pop. Captured from templates/card.html by the short-editing engine.
 //
 // <dir> = video-agent/edits/youtube-<slug>. Files: project.json (sources), assets/words-scribe.json (words),
 // files/plan.json (the cuts and the views, the one file to edit), files/transcript.md (what is said, with times and the
@@ -171,7 +173,10 @@ function keepsOf(ws, P, plan, act = [], speech = null) {
   let regions = speech?.regions || ws.map(w => [w.start, w.end]);
   // a word the threshold missed (a quiet word end) still gets in
   for (const w of ws) if (!regions.some(([a, b]) => b > w.start && a < w.end)) regions.push([w.start, w.end]);
-  regions = regions.sort((x, y) => x[0] - y[0]);
+  // a sound with no word in it is noise (fixing the mic, a clap, the chair, reaching for the stop button): out.
+  // So nothing before the first word and nothing after the last one.
+  const said = ws.filter(w => !FILLERS.test(w.text));
+  regions = regions.filter(([a, b]) => said.some(w => w.end > a && w.start < b)).sort((x, y) => x[0] - y[0]);
   let keeps = [];
   for (const [ra, rb] of regions) {
     const a = Math.max(0, ra - lead), b = Math.min(P.duration, rb + tail), last = keeps.at(-1);
@@ -184,6 +189,10 @@ function keepsOf(ws, P, plan, act = [], speech = null) {
   const fill = plan.fillers === false ? [] : ws.filter(w => FILLERS.test(w.text)).map((w, i, all) => [w.start - 0.03, w.end + 0.03]);
   for (const [a, b] of [...(plan.cut || []), ...fill]) {
     keeps = keeps.flatMap(([x, y]) => (b <= x || a >= y) ? [[x, y]] : [[x, a], [b, y]].filter(([p, q]) => q - p > 0.08));
+  }
+  if (said.length) {
+    const first = said[0].start - lead, last = said.at(-1).end + tail;
+    keeps = keeps.map(([a, b]) => [Math.max(a, first), Math.min(b, last)]).filter(([a, b]) => b > a);
   }
   return keeps.map(([a, b]) => [snap(a), snap(b)]).filter(([a, b]) => b - a >= 3 / FPS);
 }
@@ -248,7 +257,7 @@ function plan(dir) {
   const keeps = keepsOf(ws, P, old, act, readJSON(sf));
   let views = old.views;
   if (!views || flag('force')) views = draftViews(P, keeps, act);
-  const p = { pause: old.pause ?? 0.15, fillers: old.fillers ?? true, cut: old.cut || [], views };
+  const p = { pause: old.pause ?? 0.15, fillers: old.fillers ?? true, cut: old.cut || [], views, ...(old.motion ? { motion: old.motion } : {}) };
   writeJSON(pf, p);
   // transcript: one line per sentence, camera time, with the view at that moment
   const viewAt = t => { let v = views[0][1]; for (const [k, name] of views) if (k <= t + 1e-6) v = name; return v; };
@@ -267,6 +276,70 @@ function plan(dir) {
   const time = { screen: 0, split: 0, cam: 0 };
   views.forEach(([t, v], i) => { time[v] += (views[i + 1]?.[0] ?? keeps.at(-1)[1]) - t; });
   console.log(`plan: ${keeps.length} keeps, ${tc(P.duration)} -> ${tc(kept)}, ${views.length} shots (screen ${Math.round(time.screen)}s, split ${Math.round(time.split)}s, cam ${Math.round(time.cam)}s) -> files/plan.json, files/transcript.md`);
+}
+
+// ---- motion cards: a title, a list or a number drawn in the split view in place of the screen (plan.json `motion`)
+// { "at": s, "to": s, "kind": "title", "title": "...", "sub": "...", "subAt": s }
+// { "at": s, "to": s, "kind": "list", "title": "...", "items": [{ "text": "...", "at": s }, ...] }
+// { "at": s, "to": s, "kind": "number", "value": "90 %", "label": "..." }            every time = camera time
+// The view is split for the whole card, whatever views says. *word* = the word in the accent color.
+const CARD_IN = 0.15;
+function viewsOf(pl) {
+  let views = (pl.views || [[0, 'cam']]).slice().sort((a, b) => a[0] - b[0]);
+  const at = t => { let v = views[0][1]; for (const [k, name] of views) if (k <= t + 1e-6) v = name; return v; };
+  for (const c of (pl.motion || []).slice().sort((a, b) => a.at - b.at)) {
+    const after = at(c.to);
+    views = [...views.filter(([t]) => t < c.at || t >= c.to), [c.at, 'split'], [c.to, after]].sort((a, b) => a[0] - b[0]);
+  }
+  return views;
+}
+// the cards on the output timeline, with the times of their beats (where a pop sounds)
+function cardsOf(pl, map) {
+  return (pl.motion || []).map((c, i) => {
+    const start = map(c.at), dur = Math.max(1, map(c.to) - start), rel = t => r3(Math.max(0, map(t) - start));
+    const cfg = { kind: c.kind || 'title', title: c.title, sub: c.sub, value: c.value, label: c.label, at0: CARD_IN,
+      subAt: c.subAt != null ? rel(c.subAt) : undefined, items: (c.items || []).map(it => ({ text: it.text, at: it.at != null ? rel(it.at) : undefined })) };
+    const beats = [CARD_IN];
+    if (cfg.kind === 'list') cfg.items.forEach((it, k) => beats.push(it.at ?? CARD_IN + 0.35 * (k + 1)));
+    if (cfg.kind === 'title' && cfg.sub) beats.push(cfg.subAt ?? CARD_IN + 0.35);
+    return { i, start: r3(start), dur: r3(dur), cfg, beats: beats.map(b => r3(start + b)), file: `assets/motion/card-${i + 1}.mp4` };
+  });
+}
+// capture the cards that changed (the template page, through the short-editing engine's capture)
+function captureCards(D, P, cards) {
+  if (!cards.length) return;
+  const tpl = fs.readFileSync(path.join(HERE, '..', 'templates', 'card.html'), 'utf8');
+  const short = path.join(ENGINE, 'short.mjs');
+  if (!exists(short)) die('motion cards need the short-editing skill next to this one (its capture): node <skills>/short-editing/engine/setup.mjs');
+  const [SW, SH] = P.screenSize, w = 1920, h = Math.round(1920 * SH / SW / 2) * 2;
+  fs.mkdirSync(path.join(D, 'assets/motion'), { recursive: true });
+  for (const c of cards) {
+    const sig = JSON.stringify({ cfg: c.cfg, dur: c.dur, w, h, tpl: tpl.length }), sf = path.join(D, c.file + '.json');
+    if (exists(path.join(D, c.file)) && exists(sf) && fs.readFileSync(sf, 'utf8') === sig) continue;
+    const html = path.join(D, `assets/motion/card-${c.i + 1}.html`);
+    fs.writeFileSync(html, tpl.replace('<head>', `<head>\n<script>window.CONFIG = ${JSON.stringify({ ...c.cfg, w, h })};</script>`));
+    console.log(`render: motion card ${c.i + 1} (${c.cfg.kind}, ${c.dur.toFixed(1)} s)`);
+    run(process.execPath, [short, 'capture', D, html, '--dur', String(c.dur), '--size', `${w}x${h}`, '--out', path.join(D, c.file)], { stdio: ['ignore', 'ignore', 'pipe'] });
+    fs.writeFileSync(sf, sig);
+  }
+}
+// a soft pop (two sine partials gliding down, 3 ms attack, quick decay), added to the leveled voice at each beat, about 22 dB under its peaks
+function addPops(file, times) {
+  if (!times.length) return;
+  const buf = fs.readFileSync(file), at = buf.indexOf('data') + 8;
+  const pcm = new Int16Array(buf.buffer, buf.byteOffset + at, Math.floor((buf.length - at) / 2));
+  const len = Math.round(0.12 * SR), pop = new Float32Array(len), amp = 32767 * Math.pow(10, -24 / 20);
+  let ph1 = 0, ph2 = 0;
+  for (let k = 0; k < len; k++) {
+    const t = k / SR, f = 520 + 380 * Math.exp(-t / 0.018), env = Math.min(1, t / 0.003) * Math.exp(-t / 0.028);
+    ph1 += 2 * Math.PI * f / SR; ph2 += 2 * Math.PI * f * 2.01 / SR;
+    pop[k] = amp * env * (Math.sin(ph1) + 0.25 * Math.sin(ph2));
+  }
+  for (const t of times) {
+    const i0 = Math.round(t * SR);
+    for (let k = 0; k < len && i0 + k < pcm.length; k++) if (i0 + k >= 0) pcm[i0 + k] = Math.max(-32768, Math.min(32767, pcm[i0 + k] + pop[k]));
+  }
+  fs.writeFileSync(file, buf);
 }
 
 // ---- render
@@ -444,8 +517,10 @@ async function render(dir) {
   const draft = flag('draft'), s = draft ? 0.5 : 1, OW = W0 * s, OH = H0 * s;
   const M = mapper(keeps);
   // view keys on the output timeline: a change starts 0.15 s before the word it sits on
-  const views = (pl.views || [[0, 'cam']]).slice().sort((a, b) => a[0] - b[0]);
+  const views = viewsOf(pl);
   for (const [, v] of views) if (!VIEWS[v]) die(`unknown view "${v}" in plan.json (screen, split or cam)`);
+  const cards = cardsOf(pl, M.map);
+  captureCards(D, P, cards);
   const keysFor = layer => {
     const ks = [{ t: -10, rect: VIEWS[views[0][1]][layer] }];
     for (let i = 1; i < views.length; i++) {
@@ -463,6 +538,7 @@ async function render(dir) {
   console.log('render: voice cut and leveled (-14 LUFS)');
   const audio = path.join(D, 'assets/voice-final.wav');
   cutAudio(D, P, keeps, audio);
+  addPops(audio, cards.flatMap(c => c.beats));
   const n = Math.max(1, Math.min(8, Math.floor(os.cpus().length / 3), Math.ceil(total / (FPS * 20))));
   const bounds = Array.from({ length: n + 1 }, (_, i) => F0 + Math.round(total * i / n));
   const vt = plat?.hasEncoder?.('h264_videotoolbox');
@@ -480,20 +556,32 @@ async function render(dir) {
     const len = wk.at(-1)[1] - wk[0][0] + 2;
     const shift = keys => keys.map(x => ({ t: x.t - f0 / FPS, rect: x.rect }));
     const sk = shift(kS), ck = shift(kC);
+    // the motion cards of this window, laid over the screen picture (so they ride the screen card), fading in and out
+    const T0s = f0 / FPS, T1s = f1 / FPS, mine = cards.filter(c => c.start < T1s && c.start + c.dur > T0s);
+    const [SW, SH] = P.screenSize, fd = 0.3;
+    const mg = mine.flatMap((c, j) => {
+      const off = r3(Math.max(0, T0s - c.start)), st = r3(Math.max(0, c.start - T0s));
+      // two cards back to back cut straight from one to the other (no flash of the screen between them)
+      const fin = cards.some(o => Math.abs(o.start + o.dur - c.start) < 0.05) ? '' : `,fade=t=in:st=0:d=${fd}:alpha=1`;
+      const fout = cards.some(o => Math.abs(c.start + c.dur - o.start) < 0.05) ? '' : `,fade=t=out:st=${r3(c.dur - fd)}:d=${fd}:alpha=1`;
+      return [`[${3 + j}:v]fps=${FPS},scale=${SW}:${SH}:flags=bicubic,format=yuva420p${fin}${fout},trim=start=${off},setpts=PTS-STARTPTS+${st}/TB[mo${j}]`,
+        `[${j ? `sm${j - 1}` : 'scr0'}][mo${j}]overlay=eof_action=pass:repeatlast=0[sm${j}]`];
+    });
+    const scrOut = mine.length ? `sm${mine.length - 1}` : 'scr0';
     // tpad + trim: each segment has exactly its frame count, so the joined video never drifts from the voice
     const g = [
-      `[0:v]fps=${FPS},select='${selectExpr(wk, P.offset - ssS)}',setpts='round(N/${FPS}/TB)',tpad=stop=-1:stop_mode=clone,trim=end_frame=${frames}[scr]`,
+      `[0:v]fps=${FPS},select='${selectExpr(wk, P.offset - ssS)}',setpts='round(N/${FPS}/TB)',tpad=stop=-1:stop_mode=clone,trim=end_frame=${frames}[scr0]`, ...mg,
       `[1:v]fps=${FPS},select='${selectExpr(wk, -ssC)}',setpts='round(N/${FPS}/TB)',tpad=stop=-1:stop_mode=clone,trim=end_frame=${frames}[cam]`,
       `[2:v]split=2[mA][mB]`, `[mA]crop=${OW}:${OH}:0:0[mS]`, `[mB]crop=${OW}:${OH}:${OW}:0[mC]`,
       `color=${LOOK.bg}:s=${OW}x${OH}:r=${FPS},format=yuv420p[bg]`,
-      ...cardGraph('s', '[scr]', '[mS]', sk, P.screenSize, [0.5, 0.5], s, OW, OH),
+      ...cardGraph('s', `[${scrOut}]`, '[mS]', sk, P.screenSize, [0.5, 0.5], s, OW, OH),
       ...cardGraph('c', '[cam]', '[mC]', ck, P.camSize, P.camFocus || [0.5, 0.4], s, OW, OH),
       `[bg][sshadow]overlay=shortest=1[l1]`, `[l1][scard]overlay=shortest=1[l2]`, `[l2][cshadow]overlay=shortest=1[l3]`, `[l3][ccard]overlay=shortest=1,format=yuv420p[v]`,
     ];
     const script = path.join(tmp, `graph-${k}.txt`), out = path.join(tmp, `seg-${String(k).padStart(2, '0')}.mp4`);
     fs.writeFileSync(script, g.join(';\n'));
     await runFF(['-hide_banner', '-v', 'error', '-y', '-ss', String(ssS), '-t', String(r3(len)), '-i', P.screen, '-ss', String(ssC), '-t', String(r3(len)), '-i', P.cam,
-      '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', `${OW * 2}x${OH}`, '-r', String(FPS), '-i', 'pipe:0', gArgs, script,
+      '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', `${OW * 2}x${OH}`, '-r', String(FPS), '-i', 'pipe:0', ...mine.flatMap(c => ['-i', path.join(D, c.file)]), gArgs, script,
       '-map', '[v]', ...enc, '-frames:v', String(frames), out], stdin => maskStream(stdin, frames, [sk, ck], s, OW, OH));
     done++;
     console.log(`render: segment ${done}/${n} done (${Math.round((Date.now() - t0) / 1000)}s)`);
@@ -518,7 +606,7 @@ function stills(dir) {
   if (!exists(rj)) die('render first');
   const R = readJSON(rj), file = path.join(D, R.out);
   const pl = readJSON(pf), keeps = loadKeeps(D, P, pl), { map } = mapper(keeps);
-  const views = pl.views.slice().sort((a, b) => a[0] - b[0]);
+  const views = viewsOf(pl);
   const times = [];
   views.forEach(([t, v], i) => {
     const a = map(t), b = i + 1 < views.length ? map(views[i + 1][0]) : R.duration;
