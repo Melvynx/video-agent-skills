@@ -40,6 +40,7 @@ Every short comes out in the same finished look, with no setting to touch:
 | `/studio-script` | A week of scripts from what really happened in your week, in your voice: 3 hooks per script from 22 formulas, scored, a re-hook, timing checked at your pace, visual notes, then a humanize pass (invisible characters, AI words in English and French, AI sentence shapes, facts checked). Also `viral` (what over-performs in your niche: recent Shorts of 10 to 12 accounts, outliers against each account's median, the first 3 seconds of each, saved to `swipe.md`), `hook <topic>` and `humanize <text>` for any caption or description. |
 | `/outliers` | The reels and TikToks that blew up for your competitors, measured against each account's own median (3x or more, sponsored reels out), from a watchlist it builds and grows with you (70 % your main language, 30 % a second one), plus your own best reels. Repeated hits (a recipe) beat lucky ones; the 5 best become remake scripts in your voice. `/outliers @handle` (or `tiktok:handle`) digs one account. Treg, about $0.001 a page of reels. |
 | `/short-editing` | A raw take into a finished video: a short (1080×1920, split-screen paper look, everything in the platforms' safe zone) or a full YouTube video (1920×1080, same look side by side). Silences and retakes cut, the take sped to 1.15x, boards on the exact word (titles, lists, numbers, before/after, terminal, screenshots, real tool logos), hard cuts between split, paper and full camera, hook with sound effects, captions, a comment CTA, your logo and end card, voice at -14 LUFS, an .srt for CapCut or Premiere, and the post copy. |
+| `/youtube-editing` | A full YouTube video from your two rushes (the screen recording and the camera, as separate files: Tella, OBS, Screen Studio, Riverside...) into a simple, efficient 1080p edit on a white background: silences cut from the sound itself, every "euh", retake, stumble and aside removed, then three views picked by what you say (the screen big with your face in a small rounded square, split screen, your face big), rounded cards with a soft shadow and smooth moves between views, voice at -14 LUFS. No captions, no music; visuals in four modes (a thing floating over the blurred camera, a visual beside the face, a full-screen illustration, a frosted band of steps) showing the real logos, pages and screens they talk about, with a light sound on each arrival. Renders 2 to 3 times faster than real time on a recent Mac. [See an example](https://www.tella.com/video/vid_cmx7a2ksg016i08lad2y6goeu/view). |
 | `/steal` | Copies another creator's editing style from one of their reels: measures it with ffmpeg (cuts per second, layouts, captions, the beat and the sound effects on a spectrogram, the music level under the voice, the face size and the zooms), writes it to `video-agent/styles/<name>.md`, then edits a test video with `short-editing` and compares the two frame by frame. Then `/short-editing <take> style <name>` uses it. |
 | `/broll` | Your own B-roll (clips, screen recordings, photos) as a library Claude searches in one grep: scanned once with ffmpeg (length, orientation, date, GPS, a contact sheet per clip), tagged by cheap Haiku sub-agents (title, mood, keywords, you on screen or not). `/broll add` for new clips, `/broll use` puts the right ones full screen on the short in progress, checked by eye first. |
 | `/clips` | One long video (yours, a podcast, a live) into finished shorts: the moments that stand alone, each one edited with `short-editing` (hook, boards, captions), plus new scripts from the ideas too spread out to clip. |
@@ -102,6 +103,7 @@ On claude.ai: zip one skill folder and upload it in the Skills part of the setti
 /studio-script         this week's scripts → video-agent/scripts/
                        record them (phone, camera, webcam) → video-agent/takes/
 /short-editing         each take → video-agent/edits/short-<slug>/output/ (9:16, 1:1 or 16:9)
+/youtube-editing       screen + camera rushes → video-agent/edits/youtube-<slug>/output/ (a YouTube video)
 /broll                 your own clips → a library, placed on your edits
 /steal                 a creator's reel → a second style short-editing can use
 /clips                 a long video → finished shorts
@@ -128,7 +130,7 @@ video-agent/
 ├── styles/       default/ (your look: style.json + assets/logos of your tools), and styles copied with steal
 ├── competitors.json  the watchlist of /outliers
 ├── outliers/     the outlier rankings
-├── edits/        one folder per edited video (source/spec.js, output/ with the mp4, .srt, post.md)
+├── edits/        one folder per edited video (short-<slug>: source/spec.js, output/ with the mp4, .srt, post.md; youtube-<slug>: files/plan.json, assets/images/, output/)
 ├── repurpose/    one plan per long video
 ├── images/       generated images not tied to a video
 ├── broll/        your B-roll library (index, frames, clips)

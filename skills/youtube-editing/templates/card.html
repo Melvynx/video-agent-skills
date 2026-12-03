@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<!-- One visual beat of the simple YouTube edit, captured with transparency and laid over the whole 1920x1080 frame.
+     youtube.mjs writes window.CONFIG first:
+       { mode: "float" | "side" | "board" | "bottom", kind: "title" | "list" | "number" | "image" | "logos" | "flow" | "steps",
+         title, sub, subAt, value, label, img, items: [{ text, img, at }], dur, accent, area: { x, y, w, h } }
+     every time in seconds from the start of the beat. Images: paths relative to this page (../images/x.png).
+     The page draws its whole state at t in window.setT(t): no CSS transition, no timer, so every frame is exact. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: transparent; }
+  body { font-family: 'Inter', -apple-system, 'Segoe UI', sans-serif; color: #14161B; -webkit-font-smoothing: antialiased; }
+  #board { position: absolute; inset: 0; background: #F5F5F4; opacity: 0; }
+  #area { position: absolute; display: flex; align-items: center; justify-content: center; }
+  #wrap { display: flex; flex-direction: column; align-items: center; gap: 44px; max-width: 100%; max-height: 100%; transform-origin: 50% 55%; }
+  .b { will-change: opacity, filter, transform; }
+  em { font-style: normal; color: var(--accent); }
+  /* on the blurred camera a colored word reads badly: white on an accent highlight instead */
+  .float em, .bottom em { color: #fff; background: var(--accent); padding: 0 .16em; border-radius: .14em; -webkit-box-decoration-break: clone; box-decoration-break: clone; text-shadow: none; }
+  .title { font-size: 96px; font-weight: 750; line-height: 1.06; letter-spacing: -0.03em; text-align: center; white-space: pre-line; }
+  .sub, .label { white-space: pre-line; }
+  .side .sub { font-size: 68px; }
+  .sub { font-size: 60px; font-weight: 500; color: #5A606C; line-height: 1.2; letter-spacing: -0.015em; text-align: center; }
+  .side .title { font-size: 118px; }
+  .float .title { font-size: 130px; color: #fff; text-shadow: 0 4px 30px rgba(0,0,0,.35); }
+  .float .sub { color: rgba(255,255,255,.9); text-shadow: 0 2px 20px rgba(0,0,0,.35); }
+  .list { display: flex; flex-direction: column; gap: 30px; align-self: stretch; }
+  .board .list, .float .list { align-self: center; }
+  .item { display: flex; align-items: center; gap: 34px; font-size: 68px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.1; }
+  .num { flex: none; width: 92px; height: 92px; border-radius: 46px; background: var(--accent); color: #fff; font-size: 50px; font-weight: 750; display: flex; align-items: center; justify-content: center; }
+  .big { font-size: 280px; font-weight: 800; letter-spacing: -0.05em; line-height: .95; font-variant-numeric: tabular-nums; }
+  .big span { color: var(--accent); }
+  .float .big { color: #fff; text-shadow: 0 6px 40px rgba(0,0,0,.35); }
+  .label { font-size: 64px; font-weight: 600; color: #5A606C; letter-spacing: -0.015em; text-align: center; }
+  .float .label { color: #fff; text-shadow: 0 2px 20px rgba(0,0,0,.35); }
+  /* a real thing (a page, a post, a picture): white surface, 2 px border, soft contact + ambient shadow */
+  .shot { background: #fff; border: 2px solid rgba(20,22,27,.16); border-radius: 18px; overflow: hidden; box-shadow: 0 2px 6px rgba(0,0,0,.08), 0 30px 70px rgba(0,0,0,.20); line-height: 0; }
+  .shot img { display: block; }
+  .row { position: relative; display: flex; align-items: center; gap: 56px; }
+  .float .logo { width: 340px; height: 340px; border-radius: 78px; }
+  .board .row { gap: 80px; }
+  .row.flow { align-items: flex-start; }
+  .row.flow .arrow { height: 520px; display: flex; align-items: center; }
+  .logo { width: 280px; height: 280px; border-radius: 64px; background: #fff; border: 2px solid rgba(20,22,27,.12); box-shadow: 0 2px 6px rgba(0,0,0,.08), 0 26px 60px rgba(0,0,0,.20); display: flex; align-items: center; justify-content: center; }
+  .logo img { width: 62%; height: 62%; object-fit: contain; }
+  .step { display: flex; flex-direction: column; align-items: center; gap: 22px; }
+  .step .txt { font-size: 64px; font-weight: 650; letter-spacing: -0.015em; text-align: center; max-width: 440px; line-height: 1.12; }
+  .step .tile { width: 520px; height: 520px; border-radius: 26px; background: #fff; border: 2px solid rgba(20,22,27,.14); box-shadow: 0 2px 6px rgba(0,0,0,.08), 0 26px 60px rgba(0,0,0,.18); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .step .tile img { width: 100%; height: 100%; object-fit: cover; }
+  .step .tile.code { width: 640px; justify-content: flex-start; align-items: center; padding: 48px; box-sizing: border-box; font: 500 44px/1.5 'JetBrains Mono', ui-monospace, monospace; color: #14161B; white-space: pre; background: #FAFAF9; }
+  .arrow { font-size: 120px; font-weight: 300; color: #8A90A0; }
+  /* bottom: a frosted band (the blur comes from the render, the page draws the tint and the border) */
+  #band { position: absolute; border-radius: 18px; background: rgba(20,22,27,.30); border: 2px solid rgba(255,255,255,.24); box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 56px; opacity: 0; }
+  .bstep { display: flex; align-items: center; gap: 18px; font-size: 44px; font-weight: 650; color: #fff; letter-spacing: -0.01em; white-space: nowrap; }
+  .bstep .num { width: 62px; height: 62px; font-size: 34px; }
+</style>
+</head>
+<body>
+<div id="board"></div>
+<div id="area"><div id="wrap"></div></div>
+<div id="band"></div>
+<script>
+const C = window.CONFIG || { mode: 'side', kind: 'title', title: 'Un *titre*', sub: 'un sous-titre', dur: 5 };
+const MODE = C.mode || 'side', DUR = C.dur || 5, IN = 0.15;
+document.body.style.setProperty('--accent', C.accent || '#2F6BFF');
+document.body.classList.add(MODE);
+const A = C.area || { x: 72, y: 150, w: 1048, h: 780 };
+const area = document.getElementById('area'), wrap = document.getElementById('wrap'), band = document.getElementById('band');
+Object.assign(area.style, { left: A.x + 'px', top: A.y + 'px', width: A.w + 'px', height: A.h + 'px' });
+const esc = s => String(s ?? '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])).replace(/\*([^*]+)\*/g, '<em>$1</em>');
+const mk = (cls, html, parent = wrap) => { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; parent.appendChild(d); return d; };
+const beats = [];                       // [element, arrival, dims when the next list item arrives]
+const at = (x, k) => x ?? IN + 0.35 * k;
+const items = C.items || [];
+const imgTag = src => `<img src="${src}">`;
+if (MODE === 'bottom') {
+  Object.assign(band.style, { left: A.x + 'px', top: A.y + 'px', width: C.measure ? 'auto' : A.w + 'px', height: A.h + 'px', padding: '0 40px' });
+  const list = items.length ? items : [{ text: C.title, at: IN }];
+  list.forEach((it, i) => {
+    const d = mk('bstep b', `${list.length > 1 ? `<div class="num">${i + 1}</div>` : ''}<div>${esc(it.text)}</div>`, band);
+    beats.push([d, at(it.at, i), list.length > 1]);
+  });
+} else if (C.kind === 'list') {
+  if (C.title) beats.push([mk('title b', esc(C.title)), IN, false]);
+  const list = mk('list', '');
+  items.forEach((it, i) => beats.push([mk('item b', `<div class="num">${i + 1}</div><div>${esc(it.text)}</div>`, list), at(it.at, i + (C.title ? 1 : 0)), true]));
+} else if (C.kind === 'number') {
+  const m = /^(\D*)([\d.,\s]+)(.*)$/.exec(String(C.value ?? '0')) || ['', '', String(C.value), ''];
+  const big = mk('big b', ''); Object.assign(big.dataset, { pre: m[1], n: m[2].replace(/\s/g, ''), suf: m[3] });
+  beats.push([big, IN, false]);
+  if (C.label) beats.push([mk('label b', esc(C.label)), C.subAt ?? IN + 0.3, false]);
+} else if (C.kind === 'image') {
+  if (C.title) beats.push([mk('title b', esc(C.title)), IN, false]);
+  const box = mk('shot b', imgTag(C.img));
+  beats.push([box, C.title ? (C.imgAt ?? IN + 0.3) : IN, false]);
+  if (C.sub) beats.push([mk('sub b', esc(C.sub)), C.subAt ?? IN + 0.5, false]);
+} else if (C.kind === 'logos') {
+  if (C.title) beats.push([mk('title b', esc(C.title)), IN, false]);
+  const row = mk('row', '');
+  items.forEach((it, i) => beats.push([mk('logo b', imgTag(it.img), row), at(it.at, i + (C.title ? 1 : 0)), false]));
+  if (C.sub) beats.push([mk('sub b', esc(C.sub)), C.subAt ?? IN + 0.35 * (items.length + 1), false]);
+} else if (C.kind === 'flow') {
+  if (C.title) beats.push([mk('title b', esc(C.title)), IN, false]);
+  const row = mk('row flow', '');
+  items.forEach((it, i) => {
+    const t = at(it.at, i + (C.title ? 1 : 0));
+    if (i) beats.push([mk('arrow b', '→', row), t - 0.12, false]);
+    const tile = it.code != null ? `<div class="tile code">${esc(it.code).replace(/&lt;/g, '&lt;')}</div>` : `<div class="tile">${imgTag(it.img)}</div>`;
+    beats.push([mk('step b', `${tile}${it.text ? `<div class="txt">${esc(it.text)}</div>` : ''}`, row), t, false]);
+  });
+} else {
+  beats.push([mk('title b', esc(C.title)), IN, false]);
+  if (C.sub) beats.push([mk('sub b', esc(C.sub)), C.subAt ?? IN + 0.35, false]);
+}
+// big pictures fit the area (the title and the sub keep their room)
+for (const img of document.images) img.addEventListener('load', () => fit(img));
+function fit(img) {
+  const box = img.closest('.shot, .logo, .tile'); if (!box || !box.classList.contains('shot')) return;
+  const room = A.h - [...wrap.children].filter(c => !c.contains(img)).reduce((s, c) => s + c.offsetHeight + 44, 0) - 8;
+  const k = Math.min((A.w - 8) / img.naturalWidth, room / img.naturalHeight);
+  img.style.width = Math.round(img.naturalWidth * k) + 'px'; img.style.height = Math.round(img.naturalHeight * k) + 'px';
+}
+const clamp = x => x < 0 ? 0 : x > 1 ? 1 : x, out3 = x => 1 - Math.pow(1 - x, 3), smooth = x => x * x * (3 - 2 * x);
+const dimmers = beats.filter(b => b[2]);
+// a row (logos, a flow) stays centred on the things already there: it slides as the next one arrives
+const rows = [...document.querySelectorAll('.row')].map(r => ({ r, kids: beats.filter(b => b[0].parentNode === r) }));
+function centre(t) {
+  for (const { r, kids } of rows) {
+    if (!kids.length) continue;
+    const W = r.offsetWidth, first = kids[0][0].offsetLeft;
+    // the extent of what has arrived, eased with each arrival
+    let right = first + kids[0][0].offsetWidth;
+    for (let i = 1; i < kids.length; i++) {
+      const [d, a] = kids[i], k = out3(clamp((t - a + 0.1) / 0.5));
+      right += (d.offsetLeft + d.offsetWidth - right) * k;
+    }
+    r.style.transform = `translateX(${((W - (right - first)) / 2 - first).toFixed(1)}px)`;
+  }
+}
+window.setT = t => {
+  // the beat leaves together at the end (blur out 0.3 s); the board fades in 0.4 s and out 0.4 s
+  const leave = clamp((t - (DUR - 0.3)) / 0.3);
+  document.getElementById('board').style.opacity = MODE === 'board' ? (smooth(clamp(t / 0.4)) * (1 - smooth(clamp((t - (DUR - 0.4)) / 0.4)))).toFixed(3) : 0;
+  if (MODE === 'bottom') band.style.opacity = (smooth(clamp(t / 0.35)) * (1 - leave)).toFixed(3);
+  // a slow drift: alive, never moving (float: +3 % and 20 px up over the beat)
+  const drift = MODE === 'float' ? t / DUR : 0;
+  wrap.style.transform = `translateY(${(-20 * drift).toFixed(1)}px) scale(${(1 + 0.03 * drift + (MODE === 'float' ? 0 : 0.0015 * t)).toFixed(4)})`;
+  centre(t);
+  for (const [d, a, dims] of beats) {
+    const k = out3(clamp((t - a) / 0.5));
+    let o = k * (1 - leave);
+    if (dims) { const next = dimmers.find(b => b[1] > a); if (next) o *= 1 - 0.5 * out3(clamp((t - next[1]) / 0.4)); }
+    d.style.opacity = o.toFixed(3);
+    d.style.filter = `blur(${(14 * (1 - k) + 10 * leave).toFixed(2)}px)`;
+    d.style.transform = `translateY(${(26 * (1 - k)).toFixed(1)}px) scale(${(0.97 + 0.03 * k).toFixed(4)})`;
+    if (d.dataset.n !== undefined) {   // a number counts up to its value in 0.8 s
+      const raw = d.dataset.n, target = parseFloat(raw.replace(',', '.')) || 0, dec = (raw.split(/[.,]/)[1] || '').length;
+      const s = (target * out3(clamp((t - a) / 0.8))).toFixed(dec).replace('.', raw.includes(',') ? ',' : '.');
+      d.innerHTML = `${esc(d.dataset.pre)}${s}<span>${esc(d.dataset.suf)}</span>`;
+    }
+  }
+};
+window.setT(0);
+Promise.all([...document.images].map(i => i.decode().catch(() => {}))).then(() => { [...document.images].forEach(fit); window.setT(0); window.READY = true; });
+</script>
+</body>
+</html>
