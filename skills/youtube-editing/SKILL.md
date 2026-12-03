@@ -1,45 +1,45 @@
 ---
 name: youtube-editing
-description: Edits a full YouTube video (a screen recording + a camera recording) into a simple, clean 1920x1080 edit on a white background. Three views only, picked by what is said - the screen big with the face in a small rounded square, split screen (screen left, face right), the face big - rounded cards with a soft shadow, smooth eased moves between views, silences cut, voice at -14 LUFS. No captions, no text, no music. Use when the user says YouTube video, long video, tutorial, demo, screen recording, "edit my YouTube video", "montage YouTube", or gives a screen file and a camera file.
+description: Edits a full YouTube video from its two rushes (the screen recording and the camera recording, as separate files) into a simple, clean, efficient 1080p edit on a white background. Silences cut from the sound itself, filler words, retakes, mistakes and dead moments removed, then three views picked by what is said - the screen big with the face in a small rounded square, split screen, the face big - rounded cards with a soft shadow and smooth eased moves between views, voice at -14 LUFS. No captions, no text, no music. Use when the user says YouTube video, long video, tutorial, demo, screen recording, "edit my YouTube video", "montage YouTube", a Tella video, or gives a screen file and a camera file.
 argument-hint: "<screen file> <camera file> [slug] [brief]"
 allowed-tools: Bash(node *) Bash(ffmpeg *) Bash(ffprobe *) Bash(open video-agent/edits/*)
 ---
 
 # YouTube Editing (simple)
 
-Two rushes in, one finished YouTube video out: `video-agent/edits/youtube-<slug>/output/youtube-<slug>.mp4`.
+Two rushes in, one finished YouTube video out: `video-agent/edits/youtube-<slug>/output/youtube-<slug>.mp4`, 1920x1080, 30 fps.
 
-The look is fixed and simple on purpose: a white background, the screen and the face as rounded cards with a soft shadow, and only three views:
+The goal is a simple video that is good to watch: nothing left that wastes the viewer's time (silences, "euh", retakes, asides), and the right picture for what is said. The look is fixed on purpose: a white background, the screen and the face as rounded cards with a soft shadow, three views only:
 
 | view | what it shows | when |
 |---|---|---|
 | `screen` | the screen big, the face in a small rounded square bottom left | they show something: a demo, a click, a result on screen |
-| `split` | the screen on the left, the face on the right | the screen still matters but they talk about it: they explain what we see, react to a result, tell how they made it |
-| `cam` | the face big | nothing useful on screen: the intro, the outro, a new idea told out loud, a story, an opinion |
+| `split` | the screen on the left, the face on the right | the screen still matters but they talk about it: explaining what we see, reacting to a result, telling how it was made |
+| `cam` | the face big | nothing useful on screen: the intro, the outro, a new part or a new idea told out loud, a story, an opinion, a call to action |
 
-Each change of view glides (size and position eased over 0.6 s). No captions, no words on screen, no music, no sound effects, no zoom.
+The full views (`screen`, `cam`) fill the frame edge to edge, square corners, no white border; the white background and the rounded corners only show in `split` and around the small face square. Each change glides (size, position and corners eased over 0.6 s). No captions, no words on screen, no music, no sound effects, no zoom.
 
-Everything runs on their computer with Node 20+ and ffmpeg. The words come from the `short-editing` skill's whisper.cpp (free, offline), so that skill must be installed next to this one. `<skill>` below = this skill's folder.
+Everything runs on their computer with Node 20+ and ffmpeg. The words come from ElevenLabs Scribe when they have a key (`ELEVENLABS_API_KEY` in `video-agent/.env`: it hears every retake and false start), else from the `short-editing` skill's whisper.cpp (free, offline), so that skill must be installed next to this one. `<skill>` below = this skill's folder, `<skills>` = the folder that holds both.
 
-Talk to the creator in their language. Every command runs from the project root (the folder that holds `video-agent/`).
+Talk to the creator in their language. Every command runs from the project root (the folder that holds `video-agent/`). Say in one line what each long step does and how long it takes.
 
 ## 1. The two rushes (always two separate files)
 
 This mode needs the screen and the face as **two separate recordings of the same take**, never one file where the face is already stuck on the screen: the edit moves each one on its own, that is what makes it look good.
 
-- **Tella**: open the video, Download, and take both raw files: the screen recording AND the camera recording.
+- **Tella**: open the video in the editor and download its raw recordings, the screen AND the camera (two files, same length).
 - **OBS**: record the webcam as its own file (the Source Record plugin), or two recordings started together.
 - **Screen Studio, Riverside, Descript, Loom Business**: export the camera and the screen as separate files.
 - **QuickTime + a camera app**: start both, then clap once on camera so the two can be lined up.
 
-Ask for both files if they give only one. A single file where the face is already in the screen: say this mode needs the two rushes, and offer `/short-editing <file> 16:9` instead.
+Put them in `video-agent/takes/` (`<slug>-screen.mp4`, `<slug>-cam.mp4`). Ask for both files if they give only one. A single file where the face is already in the screen: say this mode needs the two rushes, and offer `/short-editing <file> 16:9` instead.
 
 ```bash
 ffprobe -v error -show_entries format=duration:stream=codec_type,width,height -of compact "<screen>"
 ffprobe -v error -show_entries format=duration:stream=codec_type,width,height -of compact "<camera>"
 ```
 
-The voice is taken from the camera file (else from the screen file). The two files must start together; if not, pass `--offset <s>` (screen time = camera time + offset: find it from the clap, or from the same sound in both).
+The voice is taken from the camera file (else from the screen file). The two files must start together (same length = they did); if not, pass `--offset <s>` (screen time = camera time + offset: find it from the clap, or from the same sound in both).
 
 ## 2. Setup and project
 
@@ -50,7 +50,7 @@ node <skill>/scripts/youtube.mjs init video-agent/edits/youtube-<slug> --screen 
 
 `<slug>`: lowercase, dashes, no dots or spaces. `init` writes `project.json` (the two sources, the offset, `camFocus`).
 
-**Face in the middle.** Open one frame of the camera (`ffmpeg -ss 30 -i "<camera>" -frames:v 1 video-agent/.tmp/cam.png`, then look at it) and set `camFocus` in `project.json` to `[nose x / width, 0.4]`: the bubble and the split card crop around that point, so the face is always centred.
+**Face in the middle.** Look at one frame of the camera (`ffmpeg -ss 30 -i "<camera>" -frames:v 1 video-agent/.tmp/cam.png`) and set `camFocus` in `project.json` to `[nose x / width, 0.4]`: the small square and the split card crop around that point, so the face is always centred.
 
 ## 3. Words
 
@@ -58,53 +58,75 @@ node <skill>/scripts/youtube.mjs init video-agent/edits/youtube-<slug> --screen 
 node <skill>/scripts/youtube.mjs words video-agent/edits/youtube-<slug> [lang]
 ```
 
-About 10 s per minute of video on a recent laptop (the 0.5 GB speech model downloads once).
+Scribe: about 20 s for 15 min of video. whisper.cpp: about 10 s per minute (its 0.5 GB model downloads once). `--whisper` forces whisper.cpp.
 
-## 4. The plan
+## 4. The cut (the most important step)
 
 ```bash
 node <skill>/scripts/youtube.mjs plan video-agent/edits/youtube-<slug>
 ```
 
-It writes two files:
+It measures the sound and the screen (about 1 min for 15 min), then writes `files/plan.json` and `files/transcript.md` (one line per sentence with its time and its view). What it cuts on its own:
 
-- `files/plan.json`: `pause` (a silence longer than this is cut, default 0.5 s), `cut` (extra ranges to remove, `[[start, end]]`), `views` (`[[time, "cam" | "screen" | "split"], ...]`). Every time is a time of the CAMERA file.
-- `files/transcript.md`: one line per sentence with its time and the view at that moment.
+- **Silences, from the sound itself** (not from the word timings, which smear over pauses): the voice regions with 0.07 s before and 0.12 s after, so no pause longer than about 0.3 s stays. `pause` in `plan.json` (default 0.15) = the gap under which two voice regions stay joined.
+- **Filler words** said alone ("euh", "heu", "um", "uh"...), with the breath around them. `"fillers": false` keeps them.
+- **Silent demos** (the screen moves, nobody talks: typing, a page loading, an AI generating): kept up to 3 s, longer ones keep their first and last 1.5 s.
 
-The draft views come from what moves on the screen. Silences where the screen moves (a demo without words) are kept, up to 4 s (longer: their first and last 2 s). Then **read `files/transcript.md` and fix the views by hand** in `plan.json`, with these rules:
+Then **you** clean what only a reader can see. Read `files/transcript.md` from top to bottom and add to `cut` in `plan.json` (`[[start, end], ...]`, camera time):
 
-1. Open on the face (`cam`) and end on the face: the first sentences (the hook) and the last ones (the call to action).
-2. `screen` as soon as they show something ("look", "here", "I click", a result appears) and for the whole demo.
-3. `split` when they talk about what is on screen without doing anything on it: explaining, reacting, telling how it was made.
-4. `cam` for a new idea or a new part told out loud, a story, an opinion, 8 s or more with nothing new on screen.
-5. A change sits on the first word of the sentence that triggers it. No shot under 4 s. All three views are used in a video that has screen content.
-6. Retakes and mistakes ("no wait", a sentence said twice): add the bad range to `cut` (keep the last good take).
+1. **Retakes**: a sentence said twice, or started again ("non attends", "je recommence", a stumble then the same words): cut the bad tries, keep the last good one.
+2. **False starts and stumbles** mid-sentence ("si vous avez-- si vous savez", "un travail, un travail avec"): cut the broken piece so the sentence reads clean.
+3. **Repeated words** that are not on purpose ("Générer une image. Générer une image.").
+4. **Asides that lead nowhere**: thinking out loud, "je me demande où est ce texte", "je pars un peu du coq à l'âne", "ça n'a aucun sens", talking to themselves while searching.
+5. **Dead moments said out loud**: "bam bam bam" while scrolling, "hop", "poupe", "voilà voilà".
+6. Never cut the content: the explanations, the demos, the results, the calls to action (links under the video), even when they repeat an idea on purpose.
 
-Run `plan` again after editing `cut` or `pause` (it keeps your views). `plan --force` redraws the draft views.
-
-## 5. Render
+Get exact times with `find` (it prints where a sentence is said, camera time):
 
 ```bash
-node <skill>/scripts/youtube.mjs render video-agent/edits/youtube-<slug> --draft --to 60
+node <skill>/scripts/youtube.mjs find video-agent/edits/youtube-<slug> si vous avez
+```
+
+A cut starts at the first bad word (minus 0.03 s) and ends just before the first good word (minus 0.04 s). Run `plan` again after editing `cut`: it prints the new length (expect 10 to 20 % shorter than the rush on a talky video).
+
+## 5. The views
+
+The draft views come from what moves on the screen. Fix them by hand in `views` (`[[time, "cam" | "screen" | "split"], ...]`, camera time), sentence by sentence, with these rules:
+
+1. Open on the face (`cam`) for the hook, end on the face for the call to action.
+2. `screen` as soon as they show something ("regardez", "ici", "je clique", a result appears) and for the whole demo.
+3. `split` when they talk about what is on screen without doing anything on it: explaining, reacting, telling how it was made, listing what the screen shows.
+4. `cam` for a new part or a new idea told out loud ("la deuxième étape", "alors comment on fait ça"), a story, an opinion, a call to action, 8 s or more with nothing new on screen.
+5. A change sits on the first word of the sentence that triggers it. No shot under 4 s. Every video with screen content uses all three views; a cam stretch of a minute or more gets a split in the middle when the screen shows something related.
+
+Look at the screen before deciding (`ffmpeg -i "<screen>" -vf "fps=1/15,scale=320:180,tile=8x8" -frames:v 1 video-agent/.tmp/screen.png`): a static or empty screen is never worth `screen`.
+
+## 6. Render
+
+```bash
+node <skill>/scripts/youtube.mjs render video-agent/edits/youtube-<slug> --draft --to 90
 node <skill>/scripts/youtube.mjs render video-agent/edits/youtube-<slug>
 ```
 
-- `--draft` = half size, fast (about 4x real time). `--from <s> --to <s>` = only a window of the finished video, to check one passage.
-- The full render is 1920x1080, 30 fps, about real time on a recent laptop (a 20 min video takes about 20 min): run it in the background and say how long.
+- Always 1920x1080 (`--draft` = 960x540, to check fast). `--from <s> --to <s>` = only a window of the finished video.
+- The video is cut into segments rendered side by side (a few cores each), with the Apple hardware encoder when ffmpeg has it (VideoToolbox), else x264, then joined without re-encoding. About 2 to 3 times faster than real time on a recent Mac (15 min of video in about 6 min); slower machines take longer: run it in the background and say how long.
 - The voice is cut on the same keeps, with tiny fades at each join, then brought to -14 LUFS with a limiter (peaks under -1.5 dBTP).
 
-## 6. Check, then hand over
+## 7. Review, then hand over
 
 ```bash
+node <skill>/scripts/youtube.mjs review video-agent/edits/youtube-<slug>
 node <skill>/scripts/youtube.mjs stills video-agent/edits/youtube-<slug>
 ```
 
-Look at `stills/sheet.jpg` (the middle of every shot and of every change): the face centred in the bubble and in the split card, no black card, the right view for what is said. Check the file: `ffprobe` says `h264 1920 1080` and a duration equal to the plan's cut length.
+- `review` lists the pauses over 0.6 s still in the video (a silent demo is normal, a pause while talking is a missed cut), the keeps under 0.3 s (can sound choppy: widen the cut around them), the share of each view and the shots under 4 s. Fix `plan.json`, render again.
+- `stills` makes `stills/sheet.jpg` (the middle of every shot and of every change): the face centred in the square and in the split card, no black card, the right view for what is said.
+- `ffprobe` says `h264 1920 1080` and a duration equal to the plan's cut length.
 
-Then give them the file (`open video-agent/edits/youtube-<slug>/output/youtube-<slug>.mp4`) and say in two lines how long it is, how much silence was cut and how many view changes it has. Ask for their changes in words ("put the split at 3:20", "cut the part about pricing"), change `plan.json`, render again.
+Then give them the file (`open video-agent/edits/youtube-<slug>/output/youtube-<slug>.mp4`) and say in two lines how long it is, how much was cut (silences, fillers, retakes) and how many view changes it has. Ask for their changes in words ("put the split at 3:20", "cut the part about pricing"), change `plan.json`, render again.
 
 ## Changing the look
 
 Everything is at the top of `scripts/youtube.mjs`: `LOOK` (background color, corner radius, shadow strength, length of a change) and `VIEWS` (where each card sits in each view, in 1920x1080 pixels). Change it there only if they ask.
 
-Captions, motion design on the talking parts, music, thumbnails and titles are not in this free mode: they are in the paid version (`/pourquoi-acheter-editing-ia-pro`). A short from this video: `/clips`.
+Captions, motion design on the talking parts, music, thumbnails and titles are not in this free mode: they are in the paid version (`/pourquoi-acheter-editing-ia-pro`). Shorts from this video: `/clips`.

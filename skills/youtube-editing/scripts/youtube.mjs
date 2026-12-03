@@ -2,14 +2,18 @@
 // Simple YouTube edit: a screen recording + a camera recording into one 1920x1080 video on a white background.
 // Three views only, picked by what is said: `screen` (the screen big, the camera as a small rounded square bottom left),
 // `split` (screen left, camera right), `cam` (the camera big). Rounded cards with a soft shadow, the views glide into
-// each other (size and position eased over 0.6 s), silences cut, voice at -14 LUFS. No captions, no text, no music.
-// Node 20+ and ffmpeg only, macOS, Windows and Linux. Words come from whisper.cpp through the short-editing skill.
+// each other (size and position eased over 0.6 s), silences cut from the sound itself, filler words and the hand-written
+// cuts (retakes, mistakes, asides) removed, voice at -14 LUFS. No captions, no text, no music. Always 1080p.
+// Node 20+ and ffmpeg only, macOS, Windows and Linux. Words: ElevenLabs Scribe with a key, else whisper.cpp (short-editing).
+// Render: segments in parallel, the Apple hardware encoder when there, YUV all along, masks drawn by Node.
 //
 //   node youtube.mjs init <dir> --screen <file> --cam <file> [--offset <s>] [--audio cam|screen]
 //   node youtube.mjs words <dir> [lang]
 //   node youtube.mjs plan <dir> [--force]
 //   node youtube.mjs render <dir> [--draft] [--from <s>] [--to <s>]
 //   node youtube.mjs stills <dir>
+//   node youtube.mjs review <dir>
+//   node youtube.mjs find <dir> <words said>      (prints when they are said, camera time)
 //
 // <dir> = video-agent/edits/youtube-<slug>. Files: project.json (sources), assets/words-scribe.json (words),
 // files/plan.json (the cuts and the views, the one file to edit), files/transcript.md (what is said, with times and the
@@ -29,18 +33,19 @@ const FFMPEG = plat?.FFMPEG || process.env.FFMPEG_PATH || 'ffmpeg';
 const FFPROBE = plat?.FFPROBE || process.env.FFPROBE_PATH || 'ffprobe';
 
 const FPS = 30, SR = 48000;
+const FILLERS = /^(euh|heu|hum|hmm|uh|um|uhm|erm|eh)[,.!?…]*$/i;   // said alone, never a real word
 const W0 = 1920, H0 = 1080;
 
 // ---- the look (1920x1080 coordinates). Edit here to change it everywhere.
 const LOOK = {
   bg: '#F5F5F4',          // the white background
-  radius: 26,             // corner radius of every card, same on all sizes
+  radius: 26,             // corner radius of every card (a card that fills the frame has square corners, no white border)
   shadow: 0.20,           // shadow strength (0 = none)
   dur: 0.6,               // length of a view change, seconds
 };
-const FULL = { x: 72, y: 40, w: 1776, h: 999 };
+const FULL = { x: 0, y: 0, w: 1920, h: 1080 };   // full screen and full cam fill the frame, edge to edge
 const VIEWS = {
-  screen: { screen: FULL, cam: { x: 104, y: 747, w: 260, h: 260 } },
+  screen: { screen: FULL, cam: { x: 48, y: 772, w: 260, h: 260 } },
   split: { screen: { x: 56, y: 188, w: 1252, h: 704 }, cam: { x: 1336, y: 188, w: 528, h: 704 } },
   cam: { screen: { x: -1350, y: 188, w: 1252, h: 704 }, cam: FULL },
 };
@@ -90,12 +95,42 @@ function init(dir) {
   if (Math.abs(S.dur - C.dur) > 2) console.log(`warning: the two files differ by ${(S.dur - C.dur).toFixed(1)}s. If they did not start together, set --offset (screen time = camera time + offset).`);
 }
 
-// ---- words (whisper.cpp through the short-editing engine)
+// ---- words: ElevenLabs Scribe when a key is set (it hears every retake and false start), else whisper.cpp (free, offline)
+function elevenKey() {
+  const k = process.env.ELEVENLABS_API_KEY || process.env.ELEVEN_KEY;
+  if (k) return k;
+  for (const f of [path.join(process.cwd(), 'video-agent', '.env'), path.join(process.cwd(), '.env')]) {
+    const m = exists(f) && /^\s*(?:export\s+)?(?:ELEVENLABS_API_KEY|ELEVEN_KEY)\s*=\s*["']?([^"'\s#]+)/m.exec(fs.readFileSync(f, 'utf8'));
+    if (m) return m[1];
+  }
+  return null;
+}
+async function scribe(D, lang, wav, key) {
+  const w16 = path.join(D, 'assets/voice-16k.flac'), t0 = Date.now();
+  run(FFMPEG, ['-v', 'error', '-y', '-i', wav, '-ac', '1', '-ar', '16000', w16]);
+  console.log('words: ElevenLabs Scribe (about 1 min for 15 min of video)');
+  for (let k = 1; ; k++) {
+    const fd = new FormData();
+    fd.append('model_id', 'scribe_v1'); fd.append('timestamps_granularity', 'word'); fd.append('tag_audio_events', 'false');
+    if (lang) fd.append('language_code', lang);
+    fd.append('file', new Blob([fs.readFileSync(w16)], { type: 'audio/flac' }), 'voice.flac');
+    let r;
+    try { r = await fetch('https://api.elevenlabs.io/v1/speech-to-text', { method: 'POST', headers: { 'xi-api-key': key }, body: fd, signal: AbortSignal.timeout(900000) }); }
+    catch (e) { if (k >= 3) throw e; await new Promise(z => setTimeout(z, 5000 * k)); continue; }
+    if (!r.ok) { if (k >= 3 || ![429, 500, 502, 503, 504].includes(r.status)) die(`ElevenLabs HTTP ${r.status}: ${(await r.text()).slice(0, 300)}`); await new Promise(z => setTimeout(z, 5000 * k)); continue; }
+    const res = await r.json();
+    fs.writeFileSync(path.join(D, 'assets/words-scribe.json'), JSON.stringify(res, null, 2));
+    console.log(`words: ${(res.words || []).filter(w => w.type === 'word').length} words (${((Date.now() - t0) / 1000).toFixed(0)}s, Scribe) -> assets/words-scribe.json`);
+    return;
+  }
+}
 async function words(dir, lang) {
   const { D, P } = project(dir);
   const wav = path.join(D, 'assets/voice.wav');
   const src = P.audio === 'screen' ? P.screen : P.cam;
   if (!exists(wav)) run(FFMPEG, ['-v', 'error', '-y', '-i', src, '-vn', '-ac', '1', '-ar', String(SR), '-c:a', 'pcm_s16le', wav]);
+  const key = elevenKey();
+  if (key && !flag('whisper')) return scribe(D, lang || P.lang, wav, key);
   const wm = path.join(ENGINE, 'whisper.mjs');
   if (!exists(wm)) die('the short-editing skill is needed next to this one (its whisper.cpp setup): node <skills>/short-editing/engine/setup.mjs');
   const { whisperWords } = await import(pathToFileURL(wm).href);
@@ -108,24 +143,54 @@ function loadWords(file) {
   return readJSON(file).words.filter(w => w.type === 'word');
 }
 
-// keeps (camera time) = the voice, every pause over `pause` s shortened to about 0.3 s
-// a silence where the screen moves (a demo without words) is kept, up to 4 s (longer: its first and last 2 s)
-function keepsOf(ws, P, plan, act = []) {
-  const lead = 0.12, tail = 0.22, pause = plan.pause ?? 0.5;
+// where the voice really is, from the sound itself (10 ms windows): word timings smear over pauses, the waveform does not.
+// Threshold between the room noise and the voice level, holes under 0.15 s filled (inside words), blips under 0.08 s dropped.
+function readWav(wav) {
+  const buf = fs.readFileSync(wav), at = buf.indexOf('data') + 8;
+  return new Int16Array(buf.buffer, buf.byteOffset + at, Math.floor((buf.length - at) / 2));
+}
+function speechOf(wav) {
+  const pcm = readWav(wav), N = SR / 100, n = Math.floor(pcm.length / N), db = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let e = 0; for (let k = i * N; k < (i + 1) * N; k++) e += pcm[k] * pcm[k]; db[i] = 10 * Math.log10(e / N / 32768 / 32768 + 1e-12); }
+  const sorted = Float32Array.from(db).sort(), pct = p => sorted[Math.floor(p * (n - 1))];
+  const floor = pct(0.1), loud = pct(0.97), thr = Math.max(floor + 14, loud - 22);
+  const on = Array.from(db, v => v > thr);
+  const runs = []; let a = -1;
+  for (let i = 0; i <= n; i++) { if (i < n && on[i]) { if (a < 0) a = i; } else if (a >= 0) { runs.push([a / 100, i / 100]); a = -1; } }
+  const merged = [];
+  for (const r of runs) { const l = merged.at(-1); if (l && r[0] - l[1] < 0.15) l[1] = r[1]; else merged.push([...r]); }
+  return { thr: r3(thr), floor: r3(floor), loud: r3(loud), regions: merged.filter(([x, y]) => y - x >= 0.08).map(([x, y]) => [r3(x), r3(y)]) };
+}
+
+// keeps (camera time): the voice regions with 0.07 s before and 0.12 s after, so no pause longer than about 0.35 s stays.
+// A silence where the screen moves (a demo without words) is kept up to 3 s (longer: its first and last 1.5 s).
+// Then the cuts written by hand (retakes, mistakes, dead moments) come out.
+function keepsOf(ws, P, plan, act = [], speech = null) {
+  const lead = 0.07, tail = 0.12, merge = plan.pause ?? 0.15;
   const moves = (a, b) => act.some(x => x.v > 1.2 && x.t > a && x.t < b);
+  let regions = speech?.regions || ws.map(w => [w.start, w.end]);
+  // a word the threshold missed (a quiet word end) still gets in
+  for (const w of ws) if (!regions.some(([a, b]) => b > w.start && a < w.end)) regions.push([w.start, w.end]);
+  regions = regions.sort((x, y) => x[0] - y[0]);
   let keeps = [];
-  for (const w of ws) {
-    const a = Math.max(0, w.start - lead), b = Math.min(P.duration, w.end + tail), last = keeps.at(-1);
+  for (const [ra, rb] of regions) {
+    const a = Math.max(0, ra - lead), b = Math.min(P.duration, rb + tail), last = keeps.at(-1);
     const gap = last ? a - last[1] : 0;
-    if (last && (gap < pause - lead - tail || (gap <= 4 && moves(last[1], a)))) last[1] = Math.max(last[1], b);
-    else if (last && moves(last[1], a)) { last[1] += 2; keeps.push([a - 2, b]); }   // a long silent demo: its first and last 2 s
+    if (last && (gap < merge || (gap <= 3 && moves(last[1], a)))) last[1] = Math.max(last[1], b);
+    else if (last && moves(last[1], a)) { last[1] += 1.5; keeps.push([a - 1.5, b]); }
     else keeps.push([a, b]);
   }
-  for (const [a, b] of plan.cut || []) {   // extra cuts written by hand (retakes, mistakes), camera time
+  // filler words (euh, um...) come out on their own, with the breath around them
+  const fill = plan.fillers === false ? [] : ws.filter(w => FILLERS.test(w.text)).map((w, i, all) => [w.start - 0.03, w.end + 0.03]);
+  for (const [a, b] of [...(plan.cut || []), ...fill]) {
     keeps = keeps.flatMap(([x, y]) => (b <= x || a >= y) ? [[x, y]] : [[x, a], [b, y]].filter(([p, q]) => q - p > 0.08));
   }
-  keeps = keeps.map(([a, b]) => [snap(a), snap(b)]).filter(([a, b]) => b - a >= 2 / FPS);
-  return keeps;
+  return keeps.map(([a, b]) => [snap(a), snap(b)]).filter(([a, b]) => b - a >= 3 / FPS);
+}
+function loadKeeps(D, P, plan) {
+  const ws = loadWords(path.join(D, 'assets/words-scribe.json'));
+  const af = path.join(D, 'assets/activity.json'), sf = path.join(D, 'assets/speech.json');
+  return keepsOf(ws, P, plan, exists(af) ? readJSON(af) : [], exists(sf) ? readJSON(sf) : null);
 }
 
 // screen activity per 0.5 s (mean pixel change at 160x90), camera time
@@ -178,10 +243,12 @@ function plan(dir) {
   const af = path.join(D, 'assets/activity.json');
   if (!exists(af) || flag('force')) { console.log('plan: measuring what moves on the screen (about 1 s per minute of video)'); writeJSON(af, activity(P)); }
   const act = readJSON(af);
-  const keeps = keepsOf(ws, P, old, act);
+  const sf = path.join(D, 'assets/speech.json'), wav = path.join(D, 'assets/voice.wav');
+  if (!exists(sf) || flag('force')) { const sp = speechOf(wav); writeJSON(sf, sp); console.log(`plan: voice found above ${sp.thr} dB (room ${sp.floor} dB, voice ${sp.loud} dB), ${sp.regions.length} regions`); }
+  const keeps = keepsOf(ws, P, old, act, readJSON(sf));
   let views = old.views;
   if (!views || flag('force')) views = draftViews(P, keeps, act);
-  const p = { pause: old.pause ?? 0.5, cut: old.cut || [], views };
+  const p = { pause: old.pause ?? 0.15, fillers: old.fillers ?? true, cut: old.cut || [], views };
   writeJSON(pf, p);
   // transcript: one line per sentence, camera time, with the view at that moment
   const viewAt = t => { let v = views[0][1]; for (const [k, name] of views) if (k <= t + 1e-6) v = name; return v; };
@@ -232,47 +299,80 @@ function track(keys, prop, s, tv = 't') {
 
 // One card: the source covering its rect, cut by a rounded mask, with a soft shadow under it.
 // No frame ever changes size inside the graph (ffmpeg drops frames when a size changes mid-stream): the source is
-// scaled once (lanczos) to its biggest size, then `perspective` places it on the frame each frame, and the mask is
-// built from full-frame and fixed-size pieces moved by overlay.
-function cardGraph(name, input, keys, srcSize, focus, s, OW, OH) {
+// scaled once (lanczos) to its biggest size, then `perspective` places it on the frame each frame. The rounded mask is
+// drawn by Node (anti-aliased, the same eased track) and piped in: drawing it in ffmpeg cost 3x the render time.
+function cardGraph(name, input, maskIn, keys, srcSize, focus, s, OW, OH) {
   const A = srcSize[0] / srcSize[1], R = Math.round(LOOK.radius * s);
   const cover = (w, h) => Math.max(w, h * A);
   const PW = Math.ceil(Math.max(...keys.map(k => cover(k.rect.w, k.rect.h))) * s / 2) * 2, PH = Math.ceil(PW / A / 2) * 2;
   const g = [];
   // the picture: perspective knows only the input frame number (in)
   {
+    // each corner is one short expression: the tracks are computed once into variables (st/ld), not repeated
     const tv = `((in-1)/${FPS})`, X = track(keys, 'x', s, tv), Y = track(keys, 'y', s, tv), Wd = track(keys, 'w', s, tv), Ht = track(keys, 'h', s, tv);
-    const CW = `max((${Wd}),(${Ht})*${A})`, CH = `((${CW})/${A})`;
-    // min(max()) and not clip(): clip() gives NaN when its bounds cross by a rounding error, and perspective fails on NaN
-    const ox = `min(max((${X})+(${Wd})/2-(${CW})*${focus[0]},(${X})+(${Wd})-(${CW})),${X})`;
-    const oy = `min(max((${Y})+(${Ht})/2-${CH}*${focus[1]},(${Y})+(${Ht})-${CH}),${Y})`;
-    const kx = `(${CW})/${PW}*${OW}`, ky = `${CH}/${PH}*${OH}`;
-    g.push(`${input}format=rgba,scale=${PW}:${PH}:flags=lanczos,pad=${OW}:${OH}:0:0:black,` +
-      `perspective=x0='${ox}':y0='${oy}':x1='${ox}+${kx}':y1='${oy}':x2='${ox}':y2='${oy}+${ky}':x3='${ox}+${kx}':y3='${oy}+${ky}':sense=destination:eval=frame[${name}pic]`);
+    // 1 = x, 2 = y, 3 = w, 4 = h, 5 = cover w, 6 = cover h, 7 = left, 8 = top (min(max()) and not clip(): clip() gives NaN
+    // when its bounds cross by a rounding error, and perspective fails on NaN)
+    const base = `st(1,${X});st(2,${Y});st(3,${Wd});st(4,${Ht});st(5,max(ld(3),ld(4)*${A}));st(6,ld(5)/${A});` +
+      `st(7,min(max(ld(1)+ld(3)/2-ld(5)*${focus[0]},ld(1)+ld(3)-ld(5)),ld(1)));st(8,min(max(ld(2)+ld(4)/2-ld(6)*${focus[1]},ld(2)+ld(4)-ld(6)),ld(2)))`;
+    const px = right => `'${base};ld(7)${right ? `+ld(5)/${PW}*${OW}` : ''}'`, py = low => `'${base};ld(8)${low ? `+ld(6)/${PH}*${OH}` : ''}'`;
+    // YUV all along (the video's own format): RGBA cost 4x more per frame
+    g.push(`${input}scale=${PW}:${PH}:flags=bicubic,format=yuv420p,pad=${OW}:${OH}:0:0:black,` +
+      `perspective=x0=${px(0)}:y0=${py(0)}:x1=${px(1)}:y1=${py(0)}:x2=${px(0)}:y2=${py(1)}:x3=${px(1)}:y3=${py(1)}:sense=destination:eval=frame[${name}pic]`);
   }
-  // the mask: white from (X, Y) on, black right of X+W and below Y+H, then the four corners rounded
-  const X = track(keys, 'x', s), Y = track(keys, 'y', s), Wd = track(keys, 'w', s), Ht = track(keys, 'h', s);
-  const ov = (a, b, x, y, out) => g.push(`[${a}][${b}]overlay=x='${x}':y='${y}':eval=frame:format=rgb:shortest=1[${out}]`);
-  g.push(`color=black:s=${OW}x${OH}:r=${FPS},format=rgba[${name}m0]`);
-  g.push(`color=white:s=${OW}x${OH}:r=${FPS},format=rgba[${name}wf]`);
-  g.push(`color=black:s=${OW}x${OH}:r=${FPS},format=rgba,split=2[${name}bx][${name}by]`);
-  g.push(`color=black:s=${R}x${R}:r=${FPS},format=rgba,split=4[${name}q0][${name}q1][${name}q2][${name}q3]`);
-  ov(`${name}m0`, `${name}wf`, X, Y, `${name}m1`);
-  ov(`${name}m1`, `${name}bx`, `(${X})+(${Wd})`, 0, `${name}m2`);
-  ov(`${name}m2`, `${name}by`, 0, `(${Y})+(${Ht})`, `${name}m3`);
-  const q = [[X, Y], [`(${X})+(${Wd})-${R}`, Y], [X, `(${Y})+(${Ht})-${R}`], [`(${X})+(${Wd})-${R}`, `(${Y})+(${Ht})-${R}`]];
-  q.forEach(([x, y], i) => ov(`${name}m${3 + i}`, `${name}q${i}`, x, y, `${name}m${4 + i}`));
-  g.push(`[${name === 's' ? 'disc' : 'disc2'}]split=4[${name}d0][${name}d1][${name}d2][${name}d3]`);
-  const d = [[X, Y], [`(${X})+(${Wd})-${2 * R}`, Y], [X, `(${Y})+(${Ht})-${2 * R}`], [`(${X})+(${Wd})-${2 * R}`, `(${Y})+(${Ht})-${2 * R}`]];
-  d.forEach(([x, y], i) => ov(`${name}m${7 + i}`, `${name}d${i}`, x, y, `${name}m${8 + i}`));
-  g.push(`[${name}m11]format=gray,split=2[${name}mask][${name}ms]`);
+  // the mask comes from Node (maskStream below), one gray frame per frame, both cards side by side
+  g.push(`${maskIn}split=2[${name}mask][${name}ms]`);
   // shadow: the mask moved down, blurred at quarter size
   const dy = Math.round(14 * s), qq = 4;
-  g.push(`[${name}ms]crop=${OW}:${OH - dy}:0:0,pad=${OW}:${OH}:0:${dy},scale=${OW / qq}:${OH / qq},boxblur=${Math.round(9 * s)}:2,scale=${OW}:${OH},format=gray[${name}sm]`);
-  g.push(`color=black:s=${OW}x${OH}:r=${FPS},format=rgba[${name}sb]`);
-  g.push(`[${name}sb][${name}sm]alphamerge,colorchannelmixer=aa=${LOOK.shadow}[${name}shadow]`);
+  g.push(`[${name}ms]crop=${OW}:${OH - dy}:0:0,pad=${OW}:${OH}:0:${dy},scale=${OW / qq}:${OH / qq},boxblur=${Math.round(9 * s)}:2,scale=${OW}:${OH},format=gray,lut=y='val*${LOOK.shadow}'[${name}sm]`);
+  g.push(`color=black:s=${OW}x${OH}:r=${FPS},format=yuv420p[${name}sb]`);
+  g.push(`[${name}sb][${name}sm]alphamerge[${name}shadow]`);
   g.push(`[${name}pic][${name}mask]alphamerge[${name}card]`);
   return g;
+}
+
+// the same eased track in JS, for the mask (t in seconds of the output)
+const ease = u => u * u * u * (u * (6 * u - 15) + 10);
+function rectAt(keys, t, s) {
+  const r = {};
+  for (const p of ['x', 'y', 'w', 'h']) {
+    let v = keys[0].rect[p];
+    for (let i = 1; i < keys.length; i++) v += (keys[i].rect[p] - keys[i - 1].rect[p]) * ease(Math.min(1, Math.max(0, (t - keys[i].t) / LOOK.dur)));
+    r[p] = v * s;
+  }
+  return r;
+}
+// a rounded rect, anti-aliased (edges by coverage, corners by distance to the corner circle), into a gray buffer
+function drawRound(buf, stride, off, OW, OH, { x: X, y: Y, w: W, h: H }, R) {
+  const x0 = Math.max(0, Math.floor(X)), x1 = Math.min(OW, Math.ceil(X + W)), y0 = Math.max(0, Math.floor(Y)), y1 = Math.min(OH, Math.ceil(Y + H));
+  const cl = v => v < 0 ? 0 : v > 1 ? 1 : v;
+  for (let y = y0; y < y1; y++) {
+    const yc = y + 0.5, cy = cl(Math.min(yc - Y, Y + H - yc) + 0.5), row = y * stride + off;
+    if (cy <= 0) continue;
+    const top = yc < Y + R, bot = yc > Y + H - R, ccy = top ? Y + R : Y + H - R;
+    for (let x = x0; x < x1; x++) {
+      const xc = x + 0.5;
+      let cov;
+      if ((top || bot) && (xc < X + R || xc > X + W - R)) { const ccx = xc < X + R ? X + R : X + W - R; cov = cl(R + 0.5 - Math.hypot(xc - ccx, yc - ccy)); }
+      else cov = cl(Math.min(xc - X, X + W - xc) + 0.5) * cy;
+      buf[row + x] = cov * 255 + 0.5;
+    }
+  }
+}
+// writes the masks of both cards (screen left, camera right), frame after frame, to ffmpeg's stdin
+async function maskStream(stdin, frames, layers, s, OW, OH) {
+  const R = LOOK.radius * s, stride = OW * layers.length;
+  let buf = Buffer.alloc(stride * OH), last = '';
+  for (let i = 0; i < frames; i++) {
+    const t = i / FPS, rects = layers.map(k => rectAt(k, t, s)), key = JSON.stringify(rects);
+    if (key !== last) {
+      buf = Buffer.alloc(stride * OH);
+      // corners go square as a card reaches the frame edges (no white border on a full view), round again as it leaves
+      rects.forEach((r, j) => drawRound(buf, stride, j * OW, OW, OH, r, R * Math.min(1, Math.max(0, Math.min(OW - r.w, OH - r.h) / (80 * s)))));
+      last = key;
+    }
+    if (!stdin.write(buf)) await new Promise(ok => stdin.once('drain', ok));
+  }
+  stdin.end();
 }
 
 function selectExpr(keeps, shift) {
@@ -317,21 +417,31 @@ function cutAudio(D, P, keeps, out) {
 
 function ffmajor() { const m = /version n?(\d+)/.exec(run(FFMPEG, ['-version']).stdout); return m ? +m[1] : 7; }
 
+// keeps of one window of the OUTPUT [from, to) (seconds), as source ranges
+function windowKeeps(keeps, from, to) {
+  let acc = 0; const win = [];
+  for (const [a, b] of keeps) { const o0 = acc, o1 = acc + b - a; acc = o1; const x = Math.max(o0, from), y = Math.min(o1, to); if (y > x + 1e-6) win.push([snap(a + x - o0), snap(a + y - o0)]); }
+  return win.filter(([a, b]) => b - a >= 1 / FPS - 1e-6);
+}
+function runFF(args, stdinWriter) {
+  return new Promise((ok, ko) => {
+    const p = spawn(FFMPEG, args, { stdio: [stdinWriter ? 'pipe' : 'ignore', 'ignore', 'pipe'] });
+    if (stdinWriter) { p.stdin.on('error', () => {}); stdinWriter(p.stdin).catch(() => {}); }
+    let err = '';
+    p.stderr.on('data', d => { err += d; if (err.length > 20000) err = err.slice(-8000); });
+    p.on('close', c => c ? ko(new Error(`ffmpeg exited ${c}\n${err.slice(-1500)}`)) : ok());
+  });
+}
+
+// The render is cut into segments rendered side by side (one ffmpeg each, a few cores each), then joined without
+// re-encoding: on an 8 to 12 core laptop that is 3 to 4 times faster than one ffmpeg. H.264 on the Apple hardware encoder
+// when ffmpeg has it (VideoToolbox), else x264. Always 1920x1080 (960x540 for --draft), 30 fps.
 async function render(dir) {
-  const { D, P, slug, plan: pf, words: wf } = project(dir);
+  const { D, P, slug, plan: pf } = project(dir);
   if (!exists(pf)) die('no plan yet: run plan first');
-  const pl = readJSON(pf), ws = loadWords(wf);
-  const actF = path.join(D, 'assets/activity.json');
-  let keeps = keepsOf(ws, P, pl, exists(actF) ? readJSON(actF) : []);
+  const pl = readJSON(pf);
+  const keeps = loadKeeps(D, P, pl);
   const draft = flag('draft'), s = draft ? 0.5 : 1, OW = W0 * s, OH = H0 * s;
-  const { map, total } = mapper(keeps);
-  // --from / --to: a window of the OUTPUT, to check a passage fast
-  const from = +arg('from', 0), to = +arg('to', total);
-  if (from > 0 || to < total) {
-    let acc = 0; const win = [];
-    for (const [a, b] of keeps) { const o0 = acc, o1 = acc + b - a; acc = o1; const x = Math.max(o0, from), y = Math.min(o1, to); if (y > x) win.push([snap(a + x - o0), snap(a + y - o0)]); }
-    keeps = win.filter(([a, b]) => b - a >= 2 / FPS);
-  }
   const M = mapper(keeps);
   // view keys on the output timeline: a change starts 0.15 s before the word it sits on
   const views = (pl.views || [[0, 'cam']]).slice().sort((a, b) => a[0] - b[0]);
@@ -339,44 +449,66 @@ async function render(dir) {
   const keysFor = layer => {
     const ks = [{ t: -10, rect: VIEWS[views[0][1]][layer] }];
     for (let i = 1; i < views.length; i++) {
-      const tOut = Math.max(0, M.map(views[i][0]) - 0.15);
+      const tOut = M.map(views[i][0]) - 0.15;
       if (tOut <= 0) { ks[0] = { t: -10, rect: VIEWS[views[i][1]][layer] }; continue; }
       ks.push({ t: Math.max(tOut, ks.at(-1).t + LOOK.dur), rect: VIEWS[views[i][1]][layer] });
     }
     return ks;
   };
-  const camShift = 0, scrShift = P.offset;
-  const disc = Math.round(LOOK.radius * s) * 2;
-  const g = [
-    `[0:v]fps=${FPS},select='${selectExpr(keeps, scrShift)}',setpts='round(N/${FPS}/TB)'[scr]`,
-    `[1:v]fps=${FPS},select='${selectExpr(keeps, camShift)}',setpts='round(N/${FPS}/TB)'[cam]`,
-    `color=white@0:s=${disc}x${disc}:r=${FPS},format=rgba,geq=r=255:g=255:b=255:a='255*clip(${disc / 2}+0.5-hypot(X+0.5-${disc / 2},Y+0.5-${disc / 2}),0,1)',split=2[disc][disc2]`,
-    `color=${LOOK.bg}:s=${OW}x${OH}:r=${FPS},format=rgba[bg]`,
-  ];
-  g.push(...cardGraph('s', '[scr]', keysFor('screen'), P.screenSize, [0.5, 0.5], s, OW, OH));
-  g.push(...cardGraph('c', '[cam]', keysFor('cam'), P.camSize, P.camFocus || [0.5, 0.4], s, OW, OH));
-  g.push(`[bg][sshadow]overlay=shortest=1[l1]`, `[l1][scard]overlay=shortest=1[l2]`, `[l2][cshadow]overlay=shortest=1[l3]`, `[l3][ccard]overlay=shortest=1,format=yuv420p[v]`);
-  const script = path.join(D, 'files/graph.txt');
-  fs.writeFileSync(script, g.join(';\n'));
+  const kS = keysFor('screen'), kC = keysFor('cam');
+  // --from / --to: a window of the OUTPUT, to check a passage fast
+  const F0 = Math.round(+arg('from', 0) * FPS), F1 = Math.min(Math.round(M.total * FPS), Math.round(+arg('to', M.total) * FPS));
+  const total = F1 - F0;
+  if (total <= 0) die('nothing to render in that window');
+  console.log('render: voice cut and leveled (-14 LUFS)');
   const audio = path.join(D, 'assets/voice-final.wav');
-  console.log(`render: voice cut and leveled (-14 LUFS)`);
   cutAudio(D, P, keeps, audio);
-  const out = draft ? path.join(D, `output/draft-${slug}.mp4`) : path.join(D, `output/youtube-${slug}.mp4`);
-  const gArgs = ffmajor() >= 7 ? ['-/filter_complex', script] : ['-filter_complex_script', script];
-  const args = ['-hide_banner', '-v', 'error', '-stats', '-y', '-i', P.screen, '-i', P.cam, '-i', audio, ...gArgs,
-    '-map', '[v]', '-map', '2:a', '-c:v', 'libx264', '-preset', draft ? 'ultrafast' : 'veryfast', '-crf', draft ? '26' : '19',
-    '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-t', String(r3(M.total)), out];
-  console.log(`render: ${tc(M.total)} of video at ${OW}x${OH}, ${views.length} shots -> ${path.relative(process.cwd(), out)} (runs in real time or faster)`);
+  const n = Math.max(1, Math.min(8, Math.floor(os.cpus().length / 3), Math.ceil(total / (FPS * 20))));
+  const bounds = Array.from({ length: n + 1 }, (_, i) => F0 + Math.round(total * i / n));
+  const vt = plat?.hasEncoder?.('h264_videotoolbox');
+  const enc = vt ? ['-c:v', 'h264_videotoolbox', '-b:v', draft ? '4M' : '14M', '-maxrate', draft ? '6M' : '20M', '-g', '60']
+    : ['-c:v', 'libx264', '-preset', draft ? 'ultrafast' : 'veryfast', '-crf', draft ? '26' : '19', '-g', '60'];
+  const gArgs = ffmajor() >= 7 ? '-/filter_complex' : '-filter_complex_script';
+  const tmp = fs.mkdtempSync(path.join(D, 'files', '.render-'));
+  console.log(`render: ${tc(total / FPS)} of video at ${OW}x${OH}, ${views.length} shots, ${n} segments in parallel, ${vt ? 'Apple hardware encoder' : 'x264'}`);
   const t0 = Date.now();
-  await new Promise((ok, ko) => {
-    const p = spawn(FFMPEG, args, { stdio: ['ignore', 'inherit', 'pipe'] });
-    let err = '';
-    p.stderr.on('data', d => { const t = String(d); err += t; if (err.length > 20000) err = err.slice(-8000); process.stderr.write(t); });
-    p.on('close', c => c ? ko(new Error(`ffmpeg exited ${c}\n${err.slice(-1500)}`)) : ok());
-  }).catch(e => die(e.message));
+  let done = 0;
+  const segment = async k => {
+    const f0 = bounds[k], f1 = bounds[k + 1], frames = f1 - f0;
+    const wk = windowKeeps(keeps, f0 / FPS, f1 / FPS);
+    const ssC = Math.max(0, snap(wk[0][0] - 1)), ssS = Math.max(0, snap(wk[0][0] + P.offset - 1));
+    const len = wk.at(-1)[1] - wk[0][0] + 2;
+    const shift = keys => keys.map(x => ({ t: x.t - f0 / FPS, rect: x.rect }));
+    const sk = shift(kS), ck = shift(kC);
+    // tpad + trim: each segment has exactly its frame count, so the joined video never drifts from the voice
+    const g = [
+      `[0:v]fps=${FPS},select='${selectExpr(wk, P.offset - ssS)}',setpts='round(N/${FPS}/TB)',tpad=stop=-1:stop_mode=clone,trim=end_frame=${frames}[scr]`,
+      `[1:v]fps=${FPS},select='${selectExpr(wk, -ssC)}',setpts='round(N/${FPS}/TB)',tpad=stop=-1:stop_mode=clone,trim=end_frame=${frames}[cam]`,
+      `[2:v]split=2[mA][mB]`, `[mA]crop=${OW}:${OH}:0:0[mS]`, `[mB]crop=${OW}:${OH}:${OW}:0[mC]`,
+      `color=${LOOK.bg}:s=${OW}x${OH}:r=${FPS},format=yuv420p[bg]`,
+      ...cardGraph('s', '[scr]', '[mS]', sk, P.screenSize, [0.5, 0.5], s, OW, OH),
+      ...cardGraph('c', '[cam]', '[mC]', ck, P.camSize, P.camFocus || [0.5, 0.4], s, OW, OH),
+      `[bg][sshadow]overlay=shortest=1[l1]`, `[l1][scard]overlay=shortest=1[l2]`, `[l2][cshadow]overlay=shortest=1[l3]`, `[l3][ccard]overlay=shortest=1,format=yuv420p[v]`,
+    ];
+    const script = path.join(tmp, `graph-${k}.txt`), out = path.join(tmp, `seg-${String(k).padStart(2, '0')}.mp4`);
+    fs.writeFileSync(script, g.join(';\n'));
+    await runFF(['-hide_banner', '-v', 'error', '-y', '-ss', String(ssS), '-t', String(r3(len)), '-i', P.screen, '-ss', String(ssC), '-t', String(r3(len)), '-i', P.cam,
+      '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', `${OW * 2}x${OH}`, '-r', String(FPS), '-i', 'pipe:0', gArgs, script,
+      '-map', '[v]', ...enc, '-frames:v', String(frames), out], stdin => maskStream(stdin, frames, [sk, ck], s, OW, OH));
+    done++;
+    console.log(`render: segment ${done}/${n} done (${Math.round((Date.now() - t0) / 1000)}s)`);
+    return out;
+  };
+  const segs = await Promise.all(bounds.slice(0, -1).map((_, k) => segment(k))).catch(e => die(e.message));
+  const list = path.join(tmp, 'list.txt');
+  fs.writeFileSync(list, segs.map(f => `file '${f.replace(/'/g, "'\\''")}'`).join('\n'));
+  const out = draft ? path.join(D, `output/draft-${slug}.mp4`) : path.join(D, `output/youtube-${slug}.mp4`);
+  await runFF(['-hide_banner', '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-ss', String(r3(F0 / FPS)), '-t', String(r3(total / FPS)), '-i', audio,
+    '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-shortest', out]).catch(e => die(e.message));
+  fs.rmSync(tmp, { recursive: true, force: true });
   const q = probe(out);
-  writeJSON(path.join(D, 'files/render.json'), { out: path.relative(D, out), duration: r3(q.dur), keeps: keeps.length, views: views.length, seconds: Math.round((Date.now() - t0) / 1000) });
-  console.log(`\nrender: done in ${Math.round((Date.now() - t0) / 1000)}s, ${q.w}x${q.h}, ${tc(q.dur)} -> ${path.relative(process.cwd(), out)}`);
+  writeJSON(path.join(D, 'files/render.json'), { out: path.relative(D, out), from: r3(F0 / FPS), duration: r3(q.dur), keeps: keeps.length, views: views.length, seconds: Math.round((Date.now() - t0) / 1000) });
+  console.log(`render: done in ${Math.round((Date.now() - t0) / 1000)}s, ${q.w}x${q.h}, ${tc(q.dur)} -> ${path.relative(process.cwd(), out)}`);
 }
 
 // ---- stills: the middle of every shot + the middle of every change, one sheet
@@ -385,8 +517,7 @@ function stills(dir) {
   const rj = path.join(D, 'files/render.json');
   if (!exists(rj)) die('render first');
   const R = readJSON(rj), file = path.join(D, R.out);
-  const actF = path.join(D, 'assets/activity.json');
-  const pl = readJSON(pf), keeps = keepsOf(loadWords(wf), P, pl, exists(actF) ? readJSON(actF) : []), { map } = mapper(keeps);
+  const pl = readJSON(pf), keeps = loadKeeps(D, P, pl), { map } = mapper(keeps);
   const views = pl.views.slice().sort((a, b) => a[0] - b[0]);
   const times = [];
   views.forEach(([t, v], i) => {
@@ -406,6 +537,42 @@ function stills(dir) {
   console.log(pick.map(([, l], i) => `${String(i + 1).padStart(2)}. ${l}`).join('\n'));
 }
 
+// ---- review: what is left to fix after a render (pauses still too long, crumbs of keeps, the share of each view)
+function review(dir) {
+  const { D, P, plan: pf } = project(dir);
+  const rj = path.join(D, 'files/render.json');
+  if (!exists(rj)) die('render first');
+  const R = readJSON(rj), file = path.join(D, R.out), pl = readJSON(pf), keeps = loadKeeps(D, P, pl), { map } = mapper(keeps);
+  const r = run(FFMPEG, ['-hide_banner', '-i', file, '-af', 'silencedetect=n=-42dB:d=0.6', '-vn', '-f', 'null', '-']);
+  const sil = [...r.stderr.matchAll(/silence_start: ([\d.]+)[\s\S]*?silence_end: ([\d.]+)/g)].map(m => [+m[1] + (R.from || 0), +m[2] + (R.from || 0)]);
+  console.log(`review: ${tc(R.duration)}, ${keeps.length} keeps, ${pl.views.length} shots`);
+  console.log(sil.length ? `  pauses over 0.6 s left (video time, a silent demo is normal): ${sil.map(([a, b]) => `${tc(a)} (${(b - a).toFixed(1)}s)`).join(', ')}` : '  no pause over 0.6 s left');
+  const crumbs = keeps.filter(([a, b]) => b - a < 0.3).map(([a]) => tc(map(a)));
+  if (crumbs.length) console.log(`  ${crumbs.length} keeps under 0.3 s (can sound choppy): ${crumbs.slice(0, 20).join(', ')}`);
+  const views = pl.views.slice().sort((a, b) => a[0] - b[0]), end = keeps.at(-1)[1], time = { screen: 0, split: 0, cam: 0 };
+  let longest = [0, ''];
+  views.forEach(([t, v], i) => { const d = map(views[i + 1]?.[0] ?? end) - map(t); time[v] += d; if (d > longest[0]) longest = [d, `${v} at ${tc(map(t))}`]; });
+  const tot = time.screen + time.split + time.cam;
+  console.log(`  screen ${Math.round(100 * time.screen / tot)} %, split ${Math.round(100 * time.split / tot)} %, cam ${Math.round(100 * time.cam / tot)} %, longest shot ${Math.round(longest[0])} s (${longest[1]})`);
+  const short = views.filter(([t], i) => i && map(views[i + 1]?.[0] ?? end) - map(t) < 4).map(([t, v]) => `${v} at ${tc(map(t))}`);
+  if (short.length) console.log(`  shots under 4 s: ${short.join(', ')}`);
+}
+
+// ---- find: where a sentence is said (to write a cut or a view change at the right time)
+function find(dir, text) {
+  const { D, P, plan: pf } = project(dir);
+  const ws = loadWords(path.join(D, 'assets/words-scribe.json'));
+  const map = exists(pf) ? mapper(loadKeeps(D, P, readJSON(pf))).map : null;   // camera time -> time in the edited video
+  const norm = x => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9']/g, '');
+  const q = text.split(/\s+/).map(norm).filter(Boolean);
+  for (let i = 0; i + q.length <= ws.length; i++) {
+    if (q.every((w, k) => norm(ws[i + k].text) === w)) {
+      const ctx = ws.slice(Math.max(0, i - 4), i + q.length + 6).map(w => w.text).join(' ');
+      console.log(`${r3(ws[i].start)} -> ${r3(ws[i + q.length - 1].end)}  (camera ${tc(ws[i].start)}${map ? `, video ${tc(map(ws[i].start))}` : ''})  ...${ctx}...`);
+    }
+  }
+}
+
 const [cmd, dir, extra] = process.argv.slice(2);
 if (!cmd || !dir) die('usage: youtube.mjs init|words|plan|render|stills <dir> ...');
 if (cmd === 'init') init(dir);
@@ -413,4 +580,6 @@ else if (cmd === 'words') await words(dir, extra && !extra.startsWith('--') ? ex
 else if (cmd === 'plan') plan(dir);
 else if (cmd === 'render') await render(dir);
 else if (cmd === 'stills') stills(dir);
+else if (cmd === 'review') review(dir);
+else if (cmd === 'find') find(dir, process.argv.slice(4).join(' '));
 else die(`unknown command ${cmd}`);
