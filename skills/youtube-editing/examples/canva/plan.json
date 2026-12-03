@@ -1,0 +1,489 @@
+{
+  "pause": 0.15,
+  "fillers": true,
+  "cut": [
+    [
+      19.17,
+      20.56
+    ],
+    [
+      46.77,
+      47.27
+    ],
+    [
+      56.37,
+      56.86
+    ],
+    [
+      196.99,
+      198.1
+    ],
+    [
+      234.61,
+      235.44
+    ],
+    [
+      416.642,
+      418.472
+    ],
+    [
+      534.082,
+      542.132
+    ],
+    [
+      592.402,
+      592.712
+    ],
+    [
+      620.202,
+      621.632
+    ],
+    [
+      629.242,
+      630.052
+    ],
+    [
+      630.822,
+      631.612
+    ],
+    [
+      694.022,
+      696.832
+    ],
+    [
+      761.874,
+      763.744
+    ],
+    [
+      773.034,
+      775.664
+    ],
+    [
+      810.214,
+      811.104
+    ],
+    [
+      877.134,
+      881.864
+    ],
+    [
+      1019.534,
+      1021.544
+    ]
+  ],
+  "views": [
+    [
+      0,
+      "cam"
+    ],
+    [
+      38.15,
+      "screen"
+    ],
+    [
+      46.75,
+      "cam"
+    ],
+    [
+      66.7,
+      "screen"
+    ],
+    [
+      204.9,
+      "split"
+    ],
+    [
+      219.2,
+      "screen"
+    ],
+    [
+      373,
+      "cam"
+    ],
+    [
+      380.8,
+      "screen"
+    ],
+    [
+      410.9,
+      "split"
+    ],
+    [
+      418.4,
+      "screen"
+    ],
+    [
+      428.5,
+      "cam"
+    ],
+    [
+      435.5,
+      "screen"
+    ],
+    [
+      462.3,
+      "cam"
+    ],
+    [
+      495.3,
+      "screen"
+    ],
+    [
+      611.1,
+      "split"
+    ],
+    [
+      634.3,
+      "screen"
+    ],
+    [
+      655.7,
+      "cam"
+    ],
+    [
+      664,
+      "screen"
+    ],
+    [
+      701.9,
+      "split"
+    ],
+    [
+      711.3,
+      "cam"
+    ],
+    [
+      717.7,
+      "screen"
+    ],
+    [
+      725,
+      "cam"
+    ],
+    [
+      741,
+      "screen"
+    ],
+    [
+      793.6,
+      "cam"
+    ],
+    [
+      842.2,
+      "screen"
+    ],
+    [
+      866.1,
+      "split"
+    ],
+    [
+      882.1,
+      "screen"
+    ],
+    [
+      921.8,
+      "cam"
+    ],
+    [
+      963.7,
+      "screen"
+    ],
+    [
+      997.1,
+      "split"
+    ],
+    [
+      1006.6,
+      "screen"
+    ],
+    [
+      1035.3,
+      "cam"
+    ]
+  ],
+  "motion": [
+    {
+      "at": 4.2,
+      "to": 7.35,
+      "mode": "float",
+      "kind": "logos",
+      "items": [
+        {
+          "img": "assets/images/claude.svg",
+          "at": 4.25
+        },
+        {
+          "img": "assets/images/canva.svg",
+          "at": 6.55
+        }
+      ]
+    },
+    {
+      "at": 7.35,
+      "to": 13.6,
+      "mode": "board",
+      "kind": "image",
+      "img": "assets/images/canva-home.png",
+      "sub": "le logiciel le plus *populaire*",
+      "subAt": 9.45
+    },
+    {
+      "at": 15.45,
+      "to": 19.15,
+      "mode": "float",
+      "kind": "title",
+      "title": "Opus 5.5"
+    },
+    {
+      "at": 21.45,
+      "to": 30.35,
+      "mode": "side",
+      "kind": "logos",
+      "items": [
+        {
+          "img": "assets/images/canva.svg",
+          "at": 22.25
+        },
+        {
+          "img": "assets/images/figma.svg",
+          "at": 23.95
+        }
+      ],
+      "sub": "devenus *obsolètes*",
+      "subAt": 25.35
+    },
+    {
+      "at": 32.3,
+      "to": 38.15,
+      "mode": "bottom",
+      "items": [
+        {
+          "text": "Menus",
+          "at": 32.45
+        },
+        {
+          "text": "Carrousels",
+          "at": 33.75
+        },
+        {
+          "text": "Covers",
+          "at": 35.05
+        },
+        {
+          "text": "OG images",
+          "at": 36.05
+        }
+      ]
+    },
+    {
+      "at": 48.85,
+      "to": 56.35,
+      "mode": "board",
+      "kind": "flow",
+      "items": [
+        {
+          "img": "assets/images/slide.png",
+          "text": "Une image",
+          "at": 50.45
+        },
+        {
+          "code": "<div class=\"titre\">\n  Le ticket\n  qu’on a failli\n  <b>payer</b>\n</div>",
+          "text": "Du code",
+          "at": 53.75
+        }
+      ]
+    },
+    {
+      "at": 61.65,
+      "to": 66.7,
+      "mode": "side",
+      "kind": "title",
+      "title": "Une image =\ndu *HTML*"
+    },
+    {
+      "at": 428.55,
+      "to": 435.45,
+      "mode": "side",
+      "kind": "title",
+      "title": "Claude a accès à\n*toutes les infos*"
+    },
+    {
+      "at": 466.5,
+      "to": 471.45,
+      "mode": "float",
+      "kind": "title",
+      "title": "Premier lien sous la vidéo",
+      "sub": "mlv.sh/*fv*",
+      "subAt": 468.15
+    },
+    {
+      "at": 471.6,
+      "to": 485.15,
+      "mode": "board",
+      "kind": "flow",
+      "items": [
+        {
+          "img": "assets/images/slide.png",
+          "text": "Une image",
+          "at": 475.3
+        },
+        {
+          "img": "assets/images/cam-frame.png",
+          "text": "Une frame de vidéo",
+          "at": 477.4
+        }
+      ]
+    },
+    {
+      "at": 485.2,
+      "to": 491.75,
+      "mode": "bottom",
+      "items": [
+        {
+          "text": "Des images",
+          "at": 486.6
+        },
+        {
+          "text": "Des vidéos",
+          "at": 488.55
+        }
+      ]
+    },
+    {
+      "at": 616,
+      "to": 629.3,
+      "mode": "side",
+      "kind": "logos",
+      "items": [
+        {
+          "img": "assets/images/openai.svg",
+          "at": 617.05
+        }
+      ],
+      "sub": "un travail *bâclé*",
+      "subAt": 628
+    },
+    {
+      "at": 660.8,
+      "to": 664,
+      "mode": "float",
+      "kind": "title",
+      "title": "Tu peux *tout* faire"
+    },
+    {
+      "at": 725,
+      "to": 733.95,
+      "mode": "float",
+      "kind": "number",
+      "value": "3",
+      "label": "étapes",
+      "subAt": 732.4
+    },
+    {
+      "at": 734,
+      "to": 740.9,
+      "mode": "side",
+      "kind": "title",
+      "title": "Étape 1",
+      "sub": "une app pour *voir*\nce que fait l’IA",
+      "subAt": 735.9
+    },
+    {
+      "at": 793.65,
+      "to": 803.7,
+      "mode": "side",
+      "kind": "title",
+      "title": "Étape 2",
+      "sub": "apprendre le *design*\nà Claude",
+      "subAt": 795.7
+    },
+    {
+      "at": 806.2,
+      "to": 809.5,
+      "mode": "float",
+      "kind": "title",
+      "title": "L’IA fait ce que\n*vous lui dites*"
+    },
+    {
+      "at": 809.5,
+      "to": 823.45,
+      "mode": "bottom",
+      "items": [
+        {
+          "text": "Du goût",
+          "at": 809.55
+        },
+        {
+          "text": "Les bonnes données",
+          "at": 813.45
+        },
+        {
+          "text": "Un design system",
+          "at": 815.85
+        }
+      ]
+    },
+    {
+      "at": 823.5,
+      "to": 834.1,
+      "mode": "side",
+      "kind": "title",
+      "title": "Étape 3",
+      "sub": "une *feedback loop*",
+      "subAt": 826.1
+    },
+    {
+      "at": 834.15,
+      "to": 841.8,
+      "mode": "float",
+      "kind": "title",
+      "title": "Pas un prompt\nde *20 minutes*"
+    },
+    {
+      "at": 921.85,
+      "to": 935.6,
+      "mode": "side",
+      "kind": "title",
+      "title": "Vos retours,\n*structurés*",
+      "sub": "dans des fichiers",
+      "subAt": 930.7
+    },
+    {
+      "at": 939.85,
+      "to": 957.4,
+      "mode": "board",
+      "kind": "list",
+      "title": "Une présentation",
+      "items": [
+        {
+          "text": "Des centaines de feedbacks",
+          "at": 939.9
+        },
+        {
+          "text": "Un skill",
+          "at": 948.7
+        },
+        {
+          "text": "One shot",
+          "at": 951.85
+        }
+      ]
+    },
+    {
+      "at": 1037.9,
+      "to": 1052.55,
+      "mode": "side",
+      "kind": "title",
+      "title": "Vous ne créez plus",
+      "sub": "votre travail :\navoir les *idées*",
+      "subAt": 1042.65
+    },
+    {
+      "at": 1055.3,
+      "to": 1061.85,
+      "mode": "float",
+      "kind": "title",
+      "title": "Premier lien\n*sous la vidéo*"
+    }
+  ]
+}

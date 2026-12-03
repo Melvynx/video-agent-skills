@@ -233,7 +233,7 @@ The shortest path to a first video: record one take (phone, camera or webcam) in
 2. `/insta-audit`: what works on their own Instagram (fills audit.md).
 3. `/outliers`: the reels that blew up for their competitors, turned into 5 scripts to record.
 4. `/short-editing`: a short (vertical) or a full YouTube video (horizontal), in their style.
-   `/youtube-editing`: a YouTube video from their two rushes (screen + camera), simple edit on a white background.
+   `/youtube-editing`: a YouTube video from their two rushes (screen + camera), simple edit on a white background: silences and mistakes cut, three views, simple visuals showing the real logos and pages they name.
 5. `/broll`: their own B-roll clips as a library, placed on their edits.
 6. `/steal`: a creator's reel they love into a second style.
 7. `/clips`: a long video into finished shorts.

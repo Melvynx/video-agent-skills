@@ -14,7 +14,7 @@ Route the request to the one skill that owns it, then do the work with that skil
    - Their Instagram stats, "what works on my account", an audit of an account or of their competitors: `insta-audit`.
    - Scripts, ideas for the week, hooks, rewrite, humanize a text, "sounds like AI", what goes viral in their niche, swipe file: `studio-script` (`viral` for the niche research).
    - Instagram reels that blew up for their competitors or for one account, turned into 5 remake scripts ("outliers", "what works for my competitors", "videos to remake", "ideas from @someone"): `outliers`.
-   - A full YouTube video from a screen recording + a camera recording (two files: tutorial, demo, "montage YouTube", a Tella video): `youtube-editing`. One file only for a YouTube video: `short-editing ... 16:9`.
+   - A full YouTube video from a screen recording + a camera recording (two files: tutorial, demo, "montage YouTube", a Tella video), or a change to one already edited (a cut, a view, a visual: "put a logo at 2:10", "a board here"): `youtube-editing`. One file only for a YouTube video: `short-editing ... 16:9`.
    - A take or a local file, "my last take", a video URL to edit, an existing slug, short, reel: `short-editing`. "In the style of <name>" = `short-editing ... style <name>`.
    - Their B-roll ("add these clips", "my B-roll", "put my B-roll on this short", find a shot, drop a clip): `broll` (`setup`, `add`, `use`, `search`, `reject`).
    - Their own look (brand color, paper, font, captions, sound, Instagram CTA, tool logos, logo, end card, "change my style"): `studio-setup style`.

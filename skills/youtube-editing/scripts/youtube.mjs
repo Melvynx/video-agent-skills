@@ -11,7 +11,7 @@
 //   node youtube.mjs words <dir> [lang]
 //   node youtube.mjs plan <dir> [--force]
 //   node youtube.mjs render <dir> [--draft] [--from <s>] [--to <s>]
-//   node youtube.mjs stills <dir>
+//   node youtube.mjs stills <dir> [--visuals]
 //   node youtube.mjs review <dir>
 //   node youtube.mjs find <dir> <words said>      (prints when they are said, camera time and video time)
 // Visuals (optional): plan.json `motion`, four modes (float, side, board, bottom), each thing arriving on its word with a
@@ -294,9 +294,16 @@ const MODES = {
   float: { view: 'cam', area: { x: 260, y: 140, w: 1400, h: 800 }, blur: 'full' },
   side: { view: 'side', area: { x: 72, y: 120, w: 1080, h: 840 } },
   board: { view: null, area: { x: 120, y: 100, w: 1680, h: 880 } },
-  bottom: { view: 'cam', area: { x: 160, y: 880, w: 1600, h: 132 }, blur: 'band' },
+  bottom: { view: 'cam', area: { x: 160, y: 900, w: 1600, h: 112 }, blur: 'band' },   // the band hugs its steps: w set per beat
 };
 const BEAT_IN = 0.15;
+// the bottom band hugs its steps with 40 px on each side (text width estimated: Inter 44 px semibold, about 0.56 em a character)
+function bandArea(c) {
+  const list = c.items?.length ? c.items : [{ text: c.title || '' }], n = list.length > 1;
+  const w = list.reduce((s, it) => s + String(it.text || '').replace(/\*/g, '').length * 44 * 0.56 + (n ? 62 + 18 : 0), 0) + 56 * (list.length - 1) + 80;
+  const W = Math.min(1720, Math.round(w / 2) * 2), A = MODES.bottom.area;
+  return { x: Math.round((1920 - W) / 2), y: A.y, w: W, h: A.h };
+}
 function viewsOf(pl) {
   let views = (pl.views || [[0, 'cam']]).slice().sort((a, b) => a[0] - b[0]);
   const at = t => { let v = views[0][1]; for (const [k, name] of views) if (k <= t + 1e-6) v = name; return v; };
@@ -313,7 +320,7 @@ function beatsOf(pl, map) {
     const img = f => f ? path.posix.join('..', '..', f) : undefined;
     const { at, to, ...rest } = c;
     const items = (c.items || []).map(it => ({ ...it, at: rel(it.at), img: img(it.img) }));
-    const cfg = { ...rest, mode, kind: c.kind || (mode === 'bottom' ? 'steps' : 'title'), dur: r3(dur), accent: pl.accent || LOOK.accent, area: MODES[mode].area,
+    const cfg = { ...rest, mode, kind: c.kind || (mode === 'bottom' ? 'steps' : 'title'), dur: r3(dur), accent: pl.accent || LOOK.accent, area: mode === 'bottom' ? bandArea(c) : MODES[mode].area,
       subAt: rel(c.subAt), imgAt: rel(c.imgAt), img: img(c.img), items };
     const first = mode === 'bottom' && items.length ? [] : [BEAT_IN], lead = cfg.title && mode !== 'bottom' ? 1 : 0;
     const hits = [...first.map(t => ({ t, kind: mode === 'float' || mode === 'board' ? 'soft' : 'pop' })),
@@ -330,6 +337,7 @@ function captureBeats(D, beats) {
   const short = path.join(ENGINE, 'short.mjs');
   if (!exists(short)) die('visuals need the short-editing skill next to this one (its capture): node <skills>/short-editing/engine/setup.mjs');
   fs.mkdirSync(path.join(D, 'assets/motion'), { recursive: true });
+  measureBands(D, beats, tpl);
   for (const b of beats) {
     for (const f of [b.cfg.img, ...b.cfg.items.map(it => it.img)].filter(Boolean))
       if (!exists(path.join(D, 'assets/motion', f))) die(`visual ${b.i + 1}: image not found: ${path.relative(D, path.join(D, 'assets/motion', f))}`);
@@ -341,6 +349,29 @@ function captureBeats(D, beats) {
     run(process.execPath, [short, 'capture', D, html, '--dur', String(b.dur), '--size', '1920x1080', '--alpha', '--out', path.join(D, b.file)], { stdio: ['ignore', 'ignore', 'pipe'] });
     fs.writeFileSync(sf, sig);
   }
+}
+// the bottom band hugs its steps: measured in Chrome with the engine's fonts, so the blur under it fits the border exactly
+function measureBands(D, beats, tpl) {
+  const todo = beats.filter(b => b.mode === 'bottom');
+  if (!todo.length) return;
+  const faces = fs.readFileSync(path.join(ENGINE, 'short.html'), 'utf8').match(/@font-face[^}]*\}/g).join('\n')
+    .replace(/url\('fonts\//g, `url('${pathToFileURL(path.join(ENGINE, 'fonts')).href}/`);
+  const pages = todo.map(b => tpl.replace('<head>', `<head>\n<style>${faces}</style>\n<script>window.CONFIG = ${JSON.stringify({ ...b.cfg, measure: true })};</script>`));
+  const job = path.join(D, 'assets/motion/.measure.json');
+  fs.writeFileSync(job, JSON.stringify(pages));
+  const code = `const { createRequire } = require('node:module'); const fs = require('node:fs');
+    const { chromium } = createRequire(${JSON.stringify(path.join(ENGINE, 'package.json'))})('playwright-core');
+    (async () => { const b = await chromium.launch({ executablePath: ${JSON.stringify(plat?.CHROME || '')} || undefined, headless: true });
+      const p = await b.newPage({ viewport: { width: 1920, height: 1080 } }); const out = [];
+      for (const html of JSON.parse(fs.readFileSync(${JSON.stringify(job)}, 'utf8'))) {
+        await p.setContent(html); await p.evaluate(() => document.fonts.ready);
+        out.push(await p.evaluate(() => Math.ceil(document.getElementById('band').getBoundingClientRect().width))); }
+      console.log(JSON.stringify(out)); await b.close(); })();`;
+  const r = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8' });
+  fs.rmSync(job, { force: true });
+  let widths;
+  try { widths = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { console.log('render: could not measure the bottom bands, estimated instead'); return; }
+  todo.forEach((b, i) => { const w = Math.min(1720, Math.round(widths[i] / 2) * 2 + 4); b.cfg.area = { ...b.cfg.area, x: Math.round((1920 - w) / 2), w }; });
 }
 // light sounds made in code, only when something appears (never on an exit or a view change), about 22 dB under the voice:
 // pop = a thing arriving, soft = a float or a board opening, step = a step of the bottom band (one note higher each)
@@ -366,6 +397,10 @@ function addPops(file, hits) {
     for (let k = 0; k < o.length && i0 + k < pcm.length; k++) if (i0 + k >= 0) pcm[i0 + k] = Math.max(-32768, Math.min(32767, pcm[i0 + k] + o[k]));
   }
   fs.writeFileSync(file, buf);
+  // the sounds land on top of the leveled voice: limit again (a click overshoots in AAC more than a voice), so the peaks stay under -1.5 dB
+  const tmp = file.replace(/\.wav$/, '-lim.wav');
+  run(FFMPEG, ['-v', 'error', '-y', '-i', file, '-af', `volume=0.6dB,alimiter=limit=0.72:attack=1:release=60:level=false,aresample=${SR}`, '-c:a', 'pcm_s16le', tmp]);
+  fs.renameSync(tmp, file);
 }
 // a real thing for a visual: a web page as it looks (shot) or a frame of the recordings (grab), into assets/images/
 async function shot(dir, url, name) {
@@ -612,7 +647,7 @@ async function render(dir) {
     const sk = shift(kS), ck = shift(kC);
     // the visuals of this window: the blur under a float or a bottom band, then the captured beat over the whole frame
     const T0s = f0 / FPS, T1s = f1 / FPS, mine = beats.filter(b => b.start < T1s && b.start + b.dur > T0s);
-    const blurred = mine.filter(b => MODES[b.mode].blur), band = MODES.bottom.area, bandIn = 3 + mine.length;
+    const blurred = mine.filter(b => MODES[b.mode].blur), bottoms = blurred.filter(b => b.mode === 'bottom');
     const vg = [];
     let cur = 'v0';
     if (blurred.length) {
@@ -623,8 +658,8 @@ async function render(dir) {
         const fades = `${a0 > 0 ? `,fade=t=in:st=${a0}:d=0.45:alpha=1` : ''},fade=t=out:st=${r3(Math.max(0, a1 - 0.4))}:d=0.4:alpha=1`;
         if (b.mode === 'float') vg.push(`[bl${j}]format=yuva420p${fades}[bf${j}]`, `[${cur}][bf${j}]overlay=eof_action=pass[vf${j}]`);
         else {
-          const [x, y, w, h] = [band.x, band.y, band.w, band.h].map(v => Math.round(v * s));
-          vg.push(`[bl${j}]crop=${w}:${h}:${x}:${y},format=yuva420p[bc${j}]`, `[${bandIn}:v]format=gray,trim=end_frame=${frames}[bm${j}]`,
+          const A = b.cfg.area, [x, y, w, h] = [A.x, A.y, A.w, A.h].map(v => Math.round(v * s));
+          vg.push(`[bl${j}]crop=${w}:${h}:${x}:${y},format=yuva420p[bc${j}]`, `[${3 + mine.length + bottoms.indexOf(b)}:v]format=gray,trim=end_frame=${frames}[bm${j}]`,
             `[bc${j}][bm${j}]alphamerge${fades}[bf${j}]`, `[${cur}][bf${j}]overlay=${x}:${y}:eof_action=pass[vf${j}]`);
         }
         cur = `vf${j}`;
@@ -635,12 +670,12 @@ async function render(dir) {
       vg.push(`[${3 + j}:v]fps=${FPS},${s < 1 ? `scale=${OW}:${OH},` : ''}trim=start=${off},setpts=PTS-STARTPTS+${st}/TB[mo${j}]`, `[${cur}][mo${j}]overlay=eof_action=pass[vm${j}]`);
       cur = `vm${j}`;
     });
-    const bandMask = blurred.some(b => b.mode === 'bottom') ? path.join(tmp, `band-${k}.pgm`) : null;
-    if (bandMask) {
-      const [w, h] = [Math.round(band.w * s), Math.round(band.h * s)], px = Buffer.alloc(w * h);
+    const bandMasks = bottoms.map((b, j) => {
+      const f = path.join(tmp, `band-${k}-${j}.pgm`), [w, h] = [Math.round(b.cfg.area.w * s), Math.round(b.cfg.area.h * s)], px = Buffer.alloc(w * h);
       drawRound(px, w, 0, w, h, { x: 0, y: 0, w, h }, 18 * s);
-      fs.writeFileSync(bandMask, Buffer.concat([Buffer.from(`P5\n${w} ${h}\n255\n`), px]));
-    }
+      fs.writeFileSync(f, Buffer.concat([Buffer.from(`P5\n${w} ${h}\n255\n`), px]));
+      return f;
+    });
     // tpad + trim: each segment has exactly its frame count, so the joined video never drifts from the voice
     const g = [
       `[0:v]fps=${FPS},select='${selectExpr(wk, P.offset - ssS)}',setpts='round(N/${FPS}/TB)',tpad=stop=-1:stop_mode=clone,trim=end_frame=${frames}[scr]`,
@@ -655,7 +690,7 @@ async function render(dir) {
     fs.writeFileSync(script, g.join(';\n'));
     await runFF(['-hide_banner', '-v', 'error', '-y', '-ss', String(ssS), '-t', String(r3(len)), '-i', P.screen, '-ss', String(ssC), '-t', String(r3(len)), '-i', P.cam,
       '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', `${OW * 2}x${OH}`, '-r', String(FPS), '-i', 'pipe:0', ...mine.flatMap(b => ['-i', path.join(D, b.file)]),
-      ...(bandMask ? ['-loop', '1', '-framerate', String(FPS), '-t', String(r3(frames / FPS + 1)), '-i', bandMask] : []), gArgs, script,
+      ...bandMasks.flatMap(f => ['-loop', '1', '-framerate', String(FPS), '-t', String(r3(frames / FPS + 1)), '-i', f]), gArgs, script,
       '-map', '[v]', ...enc, '-frames:v', String(frames), out], stdin => maskStream(stdin, frames, [sk, ck], s, OW, OH));
     done++;
     console.log(`render: segment ${done}/${n} done (${Math.round((Date.now() - t0) / 1000)}s)`);
@@ -687,12 +722,17 @@ function stills(dir) {
     if (i) times.push([a + LOOK.dur / 2 - 0.15, `${tc(a)} change`]);
     times.push([(a + b) / 2, `${tc((a + b) / 2)} ${v}`]);
   });
-  const pick = times.filter(([t]) => t < R.duration - 0.1).slice(0, 48);
+  // every visual once all its things have arrived (just before it leaves)
+  const vis = beatsOf(pl, map).map(b => [b.start + b.dur - 0.45, `${tc(b.start)} visual ${b.i + 1} ${b.mode} ${b.cfg.kind}`]);
+  if (flag('visuals')) times.length = 0;   // --visuals: only the visuals, one sheet to check their spacing
+  times.push(...vis);
+  times.sort((x, y) => x[0] - y[0]);
+  const pick = times.filter(([t]) => t >= (R.from || 0) && t < (R.from || 0) + R.duration - 0.1).map(([t, l]) => [t - (R.from || 0), l]).slice(0, 60);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-stills-'));
   pick.forEach(([t, label], i) => run(FFMPEG, ['-v', 'error', '-y', '-ss', String(r3(t)), '-i', file, '-frames:v', '1',
     '-vf', 'scale=480:270', path.join(tmp, `${String(i).padStart(3, '0')}.jpg`)]));
   const cols = 4, rows = Math.ceil(pick.length / cols);
-  const out = path.join(D, 'stills/sheet.jpg');
+  const out = path.join(D, flag('visuals') ? 'stills/visuals.jpg' : 'stills/sheet.jpg');
   run(FFMPEG, ['-v', 'error', '-y', '-framerate', '1', '-i', path.join(tmp, '%03d.jpg'), '-vf', `tile=${cols}x${rows}:padding=6:color=white`, '-frames:v', '1', out]);
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`stills: ${pick.length} frames, left to right then down -> ${path.relative(process.cwd(), out)}`);

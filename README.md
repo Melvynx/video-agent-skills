@@ -103,6 +103,7 @@ On claude.ai: zip one skill folder and upload it in the Skills part of the setti
 /studio-script         this week's scripts → video-agent/scripts/
                        record them (phone, camera, webcam) → video-agent/takes/
 /short-editing         each take → video-agent/edits/short-<slug>/output/ (9:16, 1:1 or 16:9)
+/youtube-editing       screen + camera rushes → video-agent/edits/youtube-<slug>/output/ (a YouTube video)
 /broll                 your own clips → a library, placed on your edits
 /steal                 a creator's reel → a second style short-editing can use
 /clips                 a long video → finished shorts
@@ -129,7 +130,7 @@ video-agent/
 ├── styles/       default/ (your look: style.json + assets/logos of your tools), and styles copied with steal
 ├── competitors.json  the watchlist of /outliers
 ├── outliers/     the outlier rankings
-├── edits/        one folder per edited video (source/spec.js, output/ with the mp4, .srt, post.md)
+├── edits/        one folder per edited video (short-<slug>: source/spec.js, output/ with the mp4, .srt, post.md; youtube-<slug>: files/plan.json, assets/images/, output/)
 ├── repurpose/    one plan per long video
 ├── images/       generated images not tied to a video
 ├── broll/        your B-roll library (index, frames, clips)

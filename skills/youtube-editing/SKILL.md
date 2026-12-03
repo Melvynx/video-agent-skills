@@ -17,7 +17,7 @@ The goal is a simple video that is good to watch: nothing left that wastes the v
 | `split` | the screen on the left, the face on the right | the screen still matters but they talk about it: explaining what we see, reacting to a result, telling how it was made |
 | `cam` | the face big | nothing useful on screen: the intro, the outro, a new part or a new idea told out loud, a story, an opinion, a call to action |
 
-The full views (`screen`, `cam`) fill the frame edge to edge, square corners, no white border; the white background and the rounded corners only show in `split` and around the small face square. Each change glides (size, position and corners eased over 0.6 s). No captions, no music, no zoom. On top, **visuals** (step 5b): four modes (float, side, board, bottom) showing the real things they talk about, each arriving on its word with a light sound.
+The full views (`screen`, `cam`) fill the frame edge to edge, square corners, no white border; the white background and the rounded corners only show in `split` and around the small face square. Each change glides (size, position and corners eased over 0.6 s). No captions, no music, no zoom. On top, **visuals** (step 5b): four modes (float, side, board, bottom) showing the real things they talk about, each arriving on its word with a light sound. The whole look and its rules: `STYLE.md`.
 
 Everything runs on their computer with Node 20+ and ffmpeg. The words come from ElevenLabs Scribe when they have a key (`ELEVENLABS_API_KEY` in `video-agent/.env`: it hears every retake and false start), else from the `short-editing` skill's whisper.cpp (free, offline), so that skill must be installed next to this one. `<skill>` below = this skill's folder, `<skills>` = the folder that holds both.
 
@@ -104,14 +104,7 @@ Look at the screen before deciding (`ffmpeg -i "<screen>" -vf "fps=1/15,scale=32
 
 ## 5b. Visuals (the system: four modes, one per beat)
 
-A YouTube video needs something to look at from the first seconds: the hook shows the real thing they name (the tool, the page, the post), and every idea said out loud with nothing on screen gets a visual. Add them to `motion` in `plan.json` (camera times). Four modes, mixed in one video:
-
-| mode | what it does | for |
-|---|---|---|
-| `float` | the camera stays full, blurred and darkened; ONE thing floats over it, then the face comes back sharp | a quick reference: a logo, a name, a number, a punch word |
-| `side` | the face slides to the right, the visual is drawn straight on the white background on the left (no box around it) | a page, a post, logos or a short list they talk about while they stay on screen |
-| `board` | the white background takes the whole frame, one big illustration on it | a longer, precise explanation: a diagram (this → that), a page, a comparison |
-| `bottom` | the camera stays sharp, a frosted band at the bottom with 1 to 4 steps, each on its word | a list or a sequence they say out loud |
+A YouTube video needs something to look at from the first seconds: the hook shows the real thing they name (the tool, the page, the post), and every idea said out loud with nothing on screen gets a visual. Add them to `motion` in `plan.json` (camera times), each with a `mode`: `float` (one thing over the blurred camera), `side` (the visual on the left, the face on the right), `board` (a full-screen illustration on white) or `bottom` (a frosted band of steps). What each mode is for: `STYLE.md`.
 
 What goes in it (`kind`): `title` (`title`, `sub` + `subAt`), `list` (`title`, `items`), `number` (`value`, `label`), `image` (`img`, `title`, `sub`), `logos` (`items: [{ img, at }]`, `sub`), `flow` (`items: [{ img | code, text, at }]`, the arrows come alone), `steps` (bottom, `items: [{ text, at }]`). `*word*` = the word in the accent color (`"accent"` in `plan.json`, blue by default).
 
@@ -124,19 +117,13 @@ What goes in it (`kind`): `title` (`title`, `sub` + `subAt`), `list` (`title`, `
 ]
 ```
 
-The rules:
+The look, the four modes and their rules are in `STYLE.md` (next to this file): read it before placing the first visual, and follow its rules (real things first, a lively hook, one thing at a time, back to the face between two, never the same mode twice in a row, each thing on its word, never over a demo). The real things:
 
-1. **Real things first.** Show the real thing they talk about: the real logo, the real web page, the real post, a real frame of their screen. Never an invented interface, never a stock or AI picture.
-   - Logos: `curl -s "https://api.svgl.app?search=<name>"` gives the SVG route, download it to `assets/images/<name>.svg`.
-   - A web page as it looks: `node <skill>/scripts/youtube.mjs shot <dir> <url> <name> [--crop x,y,w,h]`. Look at the PNG: crop away a cookie banner (never click it).
-   - A frame of the recording: `node <skill>/scripts/youtube.mjs grab <dir> <camera s> <name> [--crop x,y,w,h] [--cam]`.
-2. **One thing at a time, big.** No grid of small cards, no decoration. Few words: 2 to 5 per line, what they SAY.
-3. **The hook (first 30 s) is lively.** A visual within the first 5 s, then one every 5 to 10 s.
-4. **Back to the face between two visuals.** About half of the video stays plain face or screen demo.
-5. **Never the same mode twice in a row** when another fits, and never `board` everywhere.
-6. **Each thing arrives on the word that says it** (`find` gives the time). 3 s at least per visual.
-7. **Never on a demo.** When the screen shows the real thing, show the screen (`screen` view).
-8. **Sound.** A light sound made in code plays on every arrival, 22 dB under the voice: a pop for a thing, a soft one when a float or a board opens, a rising note per bottom step. Nothing plays on exits or view changes.
+- Logos: `curl -s "https://api.svgl.app?search=<name>"` gives the SVG route, download it to `assets/images/<name>.svg`.
+- A web page as it looks: `node <skill>/scripts/youtube.mjs shot <dir> <url> <name> [--crop x,y,w,h]`. Look at the PNG: crop away a cookie banner (never click it).
+- A frame of the recording: `node <skill>/scripts/youtube.mjs grab <dir> <camera s> <name> [--crop x,y,w,h] [--cam]`.
+
+A real example, a whole video: `examples/canva/plan.json` (24 visuals over 15 min) and `examples/canva/sheet.jpg`.
 
 `render` captures each visual from `templates/card.html` with the short-editing engine (Chrome, transparent, only the visuals that changed), lays it over the frame, blurs the camera under a `float` and under the `bottom` band, and forces the view (`float`/`bottom` = face, `side` = face on the right).
 
@@ -156,10 +143,11 @@ node <skill>/scripts/youtube.mjs render video-agent/edits/youtube-<slug>
 ```bash
 node <skill>/scripts/youtube.mjs review video-agent/edits/youtube-<slug>
 node <skill>/scripts/youtube.mjs stills video-agent/edits/youtube-<slug>
+node <skill>/scripts/youtube.mjs stills video-agent/edits/youtube-<slug> --visuals
 ```
 
 - `review` lists the pauses over 0.6 s still in the video (a silent demo is normal, a pause while talking is a missed cut), the keeps under 0.3 s (can sound choppy: widen the cut around them), the share of each view and the shots under 4 s. Fix `plan.json`, render again.
-- `stills` makes `stills/sheet.jpg` (the middle of every shot and of every change): the face centred in the square and in the split card, no black card, the right view for what is said.
+- `stills` makes `stills/sheet.jpg` (the middle of every shot, of every change and every visual once all its things are in): the face centred in the square and in the split card, no black card, the right view for what is said, every visual centred in its zone with nothing cut or overlapping (STYLE.md, rule 8). `--visuals` makes `stills/visuals.jpg`, every visual alone: read it twice, once for the spacing (centred, big enough, no clipped text, the bottom band hugging its steps), once for the words (few, said, the right accent word, readable on the blurred camera).
 - `ffprobe` says `h264 1920 1080` and a duration equal to the plan's cut length.
 
 Then give them the file (`open video-agent/edits/youtube-<slug>/output/youtube-<slug>.mp4`) and say in two lines how long it is, how much was cut (silences, fillers, retakes) and how many view changes it has. Ask for their changes in words ("put the split at 3:20", "cut the part about pricing"), change `plan.json`, render again.
