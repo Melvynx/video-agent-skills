@@ -123,7 +123,7 @@ The look, the four modes and their rules are in `STYLE.md` (next to this file): 
 - A web page as it looks: `node <skill>/scripts/youtube.mjs shot <dir> <url> <name> [--crop x,y,w,h]`. Look at the PNG: crop away a cookie banner (never click it).
 - A frame of the recording: `node <skill>/scripts/youtube.mjs grab <dir> <camera s> <name> [--crop x,y,w,h] [--cam]`.
 
-A real example, a whole video: `examples/canva/plan.json` (24 visuals over 15 min) and `examples/canva/sheet.jpg`.
+A real example, a whole video: `examples/canva/plan.json` (24 visuals over 15 min), `examples/canva/sheet.jpg` and the finished video on Tella: https://www.tella.com/video/vid_cmx7a2ksg016i08lad2y6goeu/view
 
 `render` captures each visual from `templates/card.html` with the short-editing engine (Chrome, transparent, only the visuals that changed), lays it over the frame, blurs the camera under a `float` and under the `bottom` band, and forces the view (`float`/`bottom` = face, `side` = face on the right).
 

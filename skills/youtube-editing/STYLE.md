@@ -1,6 +1,6 @@
 # The YouTube style of the free pack
 
-One look for every long video made with `youtube-editing`. It is fixed on purpose: simple, clean, the same every time. The values live at the top of `scripts/youtube.mjs` (`LOOK`, `VIEWS`, `MODES`) and in `templates/card.html`. Reference: `examples/canva/` (the plan of a real video and its contact sheet).
+One look for every long video made with `youtube-editing`. It is fixed on purpose: simple, clean, the same every time. The values live at the top of `scripts/youtube.mjs` (`LOOK`, `VIEWS`, `MODES`) and in `templates/card.html`. Reference: `examples/canva/` (the plan of a real video and its contact sheet) and [the finished video](https://www.tella.com/video/vid_cmx7a2ksg016i08lad2y6goeu/view).
 
 ## The look
 
