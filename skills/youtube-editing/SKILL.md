@@ -17,7 +17,7 @@ The goal is a simple video that is good to watch: nothing left that wastes the v
 | `split` | the screen on the left, the face on the right | the screen still matters but they talk about it: explaining what we see, reacting to a result, telling how it was made |
 | `cam` | the face big | nothing useful on screen: the intro, the outro, a new part or a new idea told out loud, a story, an opinion, a call to action |
 
-The full views (`screen`, `cam`) fill the frame edge to edge, square corners, no white border; the white background and the rounded corners only show in `split` and around the small face square. Each change glides (size, position and corners eased over 0.6 s). No captions, no music, no zoom. On top, a few **motion cards** (step 5b): in the split, the screen card shows a simple dark card instead (a title, a list, a number), each line arriving on its word with a soft pop.
+The full views (`screen`, `cam`) fill the frame edge to edge, square corners, no white border; the white background and the rounded corners only show in `split` and around the small face square. Each change glides (size, position and corners eased over 0.6 s). No captions, no music, no zoom. On top, **visuals** (step 5b): four modes (float, side, board, bottom) showing the real things they talk about, each arriving on its word with a light sound.
 
 Everything runs on their computer with Node 20+ and ffmpeg. The words come from ElevenLabs Scribe when they have a key (`ELEVENLABS_API_KEY` in `video-agent/.env`: it hears every retake and false start), else from the `short-editing` skill's whisper.cpp (free, offline), so that skill must be installed next to this one. `<skill>` below = this skill's folder, `<skills>` = the folder that holds both.
 
@@ -102,21 +102,43 @@ The draft views come from what moves on the screen. Fix them by hand in `views` 
 
 Look at the screen before deciding (`ffmpeg -i "<screen>" -vf "fps=1/15,scale=320:180,tile=8x8" -frames:v 1 video-agent/.tmp/screen.png`): a static or empty screen is never worth `screen`.
 
-## 5b. Motion cards (a few, simple)
+## 5b. Visuals (the system: four modes, one per beat)
 
-When they say something that has no picture on the screen (a claim, a list they count out loud, a number), show it in a card instead of a bare split. Add to `motion` in `plan.json` (camera times; the view is `split` for the whole card whatever `views` says):
+A YouTube video needs something to look at from the first seconds: the hook shows the real thing they name (the tool, the page, the post), and every idea said out loud with nothing on screen gets a visual. Add them to `motion` in `plan.json` (camera times). Four modes, mixed in one video:
+
+| mode | what it does | for |
+|---|---|---|
+| `float` | the camera stays full, blurred and darkened; ONE thing floats over it, then the face comes back sharp | a quick reference: a logo, a name, a number, a punch word |
+| `side` | the face slides to the right, the visual is drawn straight on the white background on the left (no box around it) | a page, a post, logos or a short list they talk about while they stay on screen |
+| `board` | the white background takes the whole frame, one big illustration on it | a longer, precise explanation: a diagram (this → that), a page, a comparison |
+| `bottom` | the camera stays sharp, a frosted band at the bottom with 1 to 4 steps, each on its word | a list or a sequence they say out loud |
+
+What goes in it (`kind`): `title` (`title`, `sub` + `subAt`), `list` (`title`, `items`), `number` (`value`, `label`), `image` (`img`, `title`, `sub`), `logos` (`items: [{ img, at }]`, `sub`), `flow` (`items: [{ img | code, text, at }]`, the arrows come alone), `steps` (bottom, `items: [{ text, at }]`). `*word*` = the word in the accent color (`"accent"` in `plan.json`, blue by default).
 
 ```json
 "motion": [
-  { "at": 13.7, "to": 30.3, "kind": "title", "title": "Canva, Figma…", "sub": "devenus *obsolètes*", "subAt": 25.3 },
-  { "at": 30.3, "to": 38.1, "kind": "list", "title": "L'IA génère", "items": [{ "text": "Menus de restaurant", "at": 32.4 }, { "text": "Carrousels", "at": 33.7 }] },
-  { "at": 61.6, "to": 66.7, "kind": "number", "value": "90 %", "label": "des images faites par l'IA" }
+  { "at": 4.2, "to": 7.3, "mode": "float", "kind": "logos", "items": [{ "img": "assets/images/claude.svg", "at": 4.25 }, { "img": "assets/images/canva.svg", "at": 6.55 }] },
+  { "at": 7.3, "to": 13.6, "mode": "board", "kind": "image", "img": "assets/images/canva-home.png", "sub": "le logiciel le plus *populaire*", "subAt": 9.45 },
+  { "at": 32.3, "to": 38.1, "mode": "bottom", "items": [{ "text": "Menus", "at": 32.45 }, { "text": "Carrousels", "at": 33.75 }] },
+  { "at": 48.8, "to": 56.3, "mode": "board", "kind": "flow", "items": [{ "img": "assets/images/slide.png", "text": "Une image", "at": 50.45 }, { "code": "<div class=\"titre\">…</div>", "text": "Du code", "at": 53.75 }] }
 ]
 ```
 
-- `title` (one short line, a `sub` arriving on its word), `list` (2 to 4 short items, each on the word that says it: `find` gives the time), `number` (counts up to its value, a `label` under it). `*word*` = the word in orange.
-- Few words: 2 to 5 per line, what they SAY, never a sentence copied whole. One card per idea, 4 s at least, about one card a minute at most. Never on a demo: when the screen shows the real thing, show the screen.
-- `render` captures each card from `templates/card.html` with the short-editing engine (Chrome, about 2 s per second of card, only the cards that changed), lays it over the screen picture and adds a soft pop on each line.
+The rules:
+
+1. **Real things first.** Show the real thing they talk about: the real logo, the real web page, the real post, a real frame of their screen. Never an invented interface, never a stock or AI picture.
+   - Logos: `curl -s "https://api.svgl.app?search=<name>"` gives the SVG route, download it to `assets/images/<name>.svg`.
+   - A web page as it looks: `node <skill>/scripts/youtube.mjs shot <dir> <url> <name> [--crop x,y,w,h]`. Look at the PNG: crop away a cookie banner (never click it).
+   - A frame of the recording: `node <skill>/scripts/youtube.mjs grab <dir> <camera s> <name> [--crop x,y,w,h] [--cam]`.
+2. **One thing at a time, big.** No grid of small cards, no decoration. Few words: 2 to 5 per line, what they SAY.
+3. **The hook (first 30 s) is lively.** A visual within the first 5 s, then one every 5 to 10 s.
+4. **Back to the face between two visuals.** About half of the video stays plain face or screen demo.
+5. **Never the same mode twice in a row** when another fits, and never `board` everywhere.
+6. **Each thing arrives on the word that says it** (`find` gives the time). 3 s at least per visual.
+7. **Never on a demo.** When the screen shows the real thing, show the screen (`screen` view).
+8. **Sound.** A light sound made in code plays on every arrival, 22 dB under the voice: a pop for a thing, a soft one when a float or a board opens, a rising note per bottom step. Nothing plays on exits or view changes.
+
+`render` captures each visual from `templates/card.html` with the short-editing engine (Chrome, transparent, only the visuals that changed), lays it over the frame, blurs the camera under a `float` and under the `bottom` band, and forces the view (`float`/`bottom` = face, `side` = face on the right).
 
 ## 6. Render
 

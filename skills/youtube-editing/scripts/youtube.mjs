@@ -14,8 +14,10 @@
 //   node youtube.mjs stills <dir>
 //   node youtube.mjs review <dir>
 //   node youtube.mjs find <dir> <words said>      (prints when they are said, camera time and video time)
-// Motion cards (optional): plan.json `motion` = a title, a list or a number shown in the split view in place of the screen,
-// each beat arriving on its word with a soft pop. Captured from templates/card.html by the short-editing engine.
+// Visuals (optional): plan.json `motion`, four modes (float, side, board, bottom), each thing arriving on its word with a
+// light sound made in code. Captured from templates/card.html by the short-editing engine.
+//   node youtube.mjs shot <dir> <url> <name>       a web page as it looks -> assets/images/<name>.png
+//   node youtube.mjs grab <dir> <camera s> <name>   a frame of the screen recording (--cam: of the camera) -> assets/images/<name>.png
 //
 // <dir> = video-agent/edits/youtube-<slug>. Files: project.json (sources), assets/words-scribe.json (words),
 // files/plan.json (the cuts and the views, the one file to edit), files/transcript.md (what is said, with times and the
@@ -44,12 +46,14 @@ const LOOK = {
   radius: 26,             // corner radius of every card (a card that fills the frame has square corners, no white border)
   shadow: 0.20,           // shadow strength (0 = none)
   dur: 0.6,               // length of a view change, seconds
+  accent: '#2F6BFF',      // the one accent color of the visuals (plan.json "accent" changes it for one video)
 };
 const FULL = { x: 0, y: 0, w: 1920, h: 1080 };   // full screen and full cam fill the frame, edge to edge
 const VIEWS = {
   screen: { screen: FULL, cam: { x: 48, y: 772, w: 260, h: 260 } },
   split: { screen: { x: 56, y: 188, w: 1252, h: 704 }, cam: { x: 1336, y: 188, w: 528, h: 704 } },
   cam: { screen: { x: -1350, y: 188, w: 1252, h: 704 }, cam: FULL },
+  side: { screen: { x: -1350, y: 188, w: 1252, h: 704 }, cam: { x: 1196, y: 150, w: 668, h: 780 } },   // a visual drawn on the left, the face on the right
 };
 
 // ---- small helpers
@@ -278,68 +282,118 @@ function plan(dir) {
   console.log(`plan: ${keeps.length} keeps, ${tc(P.duration)} -> ${tc(kept)}, ${views.length} shots (screen ${Math.round(time.screen)}s, split ${Math.round(time.split)}s, cam ${Math.round(time.cam)}s) -> files/plan.json, files/transcript.md`);
 }
 
-// ---- motion cards: a title, a list or a number drawn in the split view in place of the screen (plan.json `motion`)
-// { "at": s, "to": s, "kind": "title", "title": "...", "sub": "...", "subAt": s }
-// { "at": s, "to": s, "kind": "list", "title": "...", "items": [{ "text": "...", "at": s }, ...] }
-// { "at": s, "to": s, "kind": "number", "value": "90 %", "label": "..." }            every time = camera time
-// The view is split for the whole card, whatever views says. *word* = the word in the accent color.
-const CARD_IN = 0.15;
+// ---- visuals (plan.json `motion`): four modes, one per beat, mixed in one video. Every time = camera time.
+//   float  : the camera stays full, blurred and dimmed; ONE thing floats over it (a logo, a post, a number, a punch word)
+//   side   : the visual drawn straight on the white background on the left, the face slides to the right
+//   board  : the white background takes the whole frame, one big illustration on it (a diagram, a page, a comparison)
+//   bottom : the camera stays sharp, a frosted band at the bottom with 1 to 4 steps said out loud
+// kinds: title {title, sub, subAt}, list {title, items}, number {value, label}, image {img, title, sub},
+//        logos {items: [{img, at}], sub}, flow {items: [{img | code, text, at}]}, steps (bottom) {items: [{text, at}]}
+// *word* = the word in the accent color. Images: files of the project (assets/images/x.png): `shot` and `grab` make them.
+const MODES = {
+  float: { view: 'cam', area: { x: 260, y: 140, w: 1400, h: 800 }, blur: 'full' },
+  side: { view: 'side', area: { x: 72, y: 120, w: 1080, h: 840 } },
+  board: { view: null, area: { x: 120, y: 100, w: 1680, h: 880 } },
+  bottom: { view: 'cam', area: { x: 160, y: 880, w: 1600, h: 132 }, blur: 'band' },
+};
+const BEAT_IN = 0.15;
 function viewsOf(pl) {
   let views = (pl.views || [[0, 'cam']]).slice().sort((a, b) => a[0] - b[0]);
   const at = t => { let v = views[0][1]; for (const [k, name] of views) if (k <= t + 1e-6) v = name; return v; };
   for (const c of (pl.motion || []).slice().sort((a, b) => a.at - b.at)) {
-    const after = at(c.to);
-    views = [...views.filter(([t]) => t < c.at || t >= c.to), [c.at, 'split'], [c.to, after]].sort((a, b) => a[0] - b[0]);
+    const after = at(c.to), m = MODES[c.mode] || MODES.side;
+    views = [...views.filter(([t]) => t < c.at || t >= c.to), [c.at, m.view || after], [c.to, after]].sort((a, b) => a[0] - b[0]);
   }
   return views;
 }
-// the cards on the output timeline, with the times of their beats (where a pop sounds)
-function cardsOf(pl, map) {
+// the beats on the output timeline, with the moments a sound plays (each thing arriving)
+function beatsOf(pl, map) {
   return (pl.motion || []).map((c, i) => {
-    const start = map(c.at), dur = Math.max(1, map(c.to) - start), rel = t => r3(Math.max(0, map(t) - start));
-    const cfg = { kind: c.kind || 'title', title: c.title, sub: c.sub, value: c.value, label: c.label, at0: CARD_IN,
-      subAt: c.subAt != null ? rel(c.subAt) : undefined, items: (c.items || []).map(it => ({ text: it.text, at: it.at != null ? rel(it.at) : undefined })) };
-    const beats = [CARD_IN];
-    if (cfg.kind === 'list') cfg.items.forEach((it, k) => beats.push(it.at ?? CARD_IN + 0.35 * (k + 1)));
-    if (cfg.kind === 'title' && cfg.sub) beats.push(cfg.subAt ?? CARD_IN + 0.35);
-    return { i, start: r3(start), dur: r3(dur), cfg, beats: beats.map(b => r3(start + b)), file: `assets/motion/card-${i + 1}.mp4` };
+    const mode = MODES[c.mode] ? c.mode : 'side', start = map(c.at), dur = Math.max(1, map(c.to) - start), rel = t => t == null ? undefined : r3(Math.max(0, map(t) - start));
+    const img = f => f ? path.posix.join('..', '..', f) : undefined;
+    const { at, to, ...rest } = c;
+    const items = (c.items || []).map(it => ({ ...it, at: rel(it.at), img: img(it.img) }));
+    const cfg = { ...rest, mode, kind: c.kind || (mode === 'bottom' ? 'steps' : 'title'), dur: r3(dur), accent: pl.accent || LOOK.accent, area: MODES[mode].area,
+      subAt: rel(c.subAt), imgAt: rel(c.imgAt), img: img(c.img), items };
+    const first = mode === 'bottom' && items.length ? [] : [BEAT_IN], lead = cfg.title && mode !== 'bottom' ? 1 : 0;
+    const hits = [...first.map(t => ({ t, kind: mode === 'float' || mode === 'board' ? 'soft' : 'pop' })),
+      ...items.map((it, k) => ({ t: it.at ?? BEAT_IN + 0.35 * (k + lead), kind: mode === 'bottom' ? 'step' : 'pop', n: k })),
+      ...(cfg.sub ? [{ t: cfg.subAt ?? BEAT_IN + 0.35 * (items.length + 1), kind: 'pop' }] : [])]
+      .sort((x, y) => x.t - y.t).filter((h, k, all) => !k || h.t - all[k - 1].t > 0.1);
+    return { i, mode, start: r3(start), dur: r3(dur), cfg, hits: hits.map(h => ({ ...h, t: r3(start + h.t) })), file: `assets/motion/beat-${i + 1}.mov` };
   });
 }
-// capture the cards that changed (the template page, through the short-editing engine's capture)
-function captureCards(D, P, cards) {
-  if (!cards.length) return;
+// capture the beats that changed (templates/card.html, through the short-editing engine's capture, with transparency)
+function captureBeats(D, beats) {
+  if (!beats.length) return;
   const tpl = fs.readFileSync(path.join(HERE, '..', 'templates', 'card.html'), 'utf8');
   const short = path.join(ENGINE, 'short.mjs');
-  if (!exists(short)) die('motion cards need the short-editing skill next to this one (its capture): node <skills>/short-editing/engine/setup.mjs');
-  const [SW, SH] = P.screenSize, w = 1920, h = Math.round(1920 * SH / SW / 2) * 2;
+  if (!exists(short)) die('visuals need the short-editing skill next to this one (its capture): node <skills>/short-editing/engine/setup.mjs');
   fs.mkdirSync(path.join(D, 'assets/motion'), { recursive: true });
-  for (const c of cards) {
-    const sig = JSON.stringify({ cfg: c.cfg, dur: c.dur, w, h, tpl: tpl.length }), sf = path.join(D, c.file + '.json');
-    if (exists(path.join(D, c.file)) && exists(sf) && fs.readFileSync(sf, 'utf8') === sig) continue;
-    const html = path.join(D, `assets/motion/card-${c.i + 1}.html`);
-    fs.writeFileSync(html, tpl.replace('<head>', `<head>\n<script>window.CONFIG = ${JSON.stringify({ ...c.cfg, w, h })};</script>`));
-    console.log(`render: motion card ${c.i + 1} (${c.cfg.kind}, ${c.dur.toFixed(1)} s)`);
-    run(process.execPath, [short, 'capture', D, html, '--dur', String(c.dur), '--size', `${w}x${h}`, '--out', path.join(D, c.file)], { stdio: ['ignore', 'ignore', 'pipe'] });
+  for (const b of beats) {
+    for (const f of [b.cfg.img, ...b.cfg.items.map(it => it.img)].filter(Boolean))
+      if (!exists(path.join(D, 'assets/motion', f))) die(`visual ${b.i + 1}: image not found: ${path.relative(D, path.join(D, 'assets/motion', f))}`);
+    const sig = JSON.stringify({ cfg: b.cfg, tpl: tpl.length }), sf = path.join(D, b.file + '.json');
+    if (exists(path.join(D, b.file)) && exists(sf) && fs.readFileSync(sf, 'utf8') === sig) continue;
+    const html = path.join(D, `assets/motion/beat-${b.i + 1}.html`);
+    fs.writeFileSync(html, tpl.replace('<head>', `<head>\n<script>window.CONFIG = ${JSON.stringify(b.cfg)};</script>`));
+    console.log(`render: visual ${b.i + 1} (${b.mode} ${b.cfg.kind}, ${b.dur.toFixed(1)} s)`);
+    run(process.execPath, [short, 'capture', D, html, '--dur', String(b.dur), '--size', '1920x1080', '--alpha', '--out', path.join(D, b.file)], { stdio: ['ignore', 'ignore', 'pipe'] });
     fs.writeFileSync(sf, sig);
   }
 }
-// a soft pop (two sine partials gliding down, 3 ms attack, quick decay), added to the leveled voice at each beat, about 22 dB under its peaks
-function addPops(file, times) {
-  if (!times.length) return;
+// light sounds made in code, only when something appears (never on an exit or a view change), about 22 dB under the voice:
+// pop = a thing arriving, soft = a float or a board opening, step = a step of the bottom band (one note higher each)
+function addPops(file, hits) {
+  if (!hits.length) return;
   const buf = fs.readFileSync(file), at = buf.indexOf('data') + 8;
   const pcm = new Int16Array(buf.buffer, buf.byteOffset + at, Math.floor((buf.length - at) / 2));
-  const len = Math.round(0.12 * SR), pop = new Float32Array(len), amp = 32767 * Math.pow(10, -24 / 20);
-  let ph1 = 0, ph2 = 0;
-  for (let k = 0; k < len; k++) {
-    const t = k / SR, f = 520 + 380 * Math.exp(-t / 0.018), env = Math.min(1, t / 0.003) * Math.exp(-t / 0.028);
-    ph1 += 2 * Math.PI * f / SR; ph2 += 2 * Math.PI * f * 2.01 / SR;
-    pop[k] = amp * env * (Math.sin(ph1) + 0.25 * Math.sin(ph2));
-  }
-  for (const t of times) {
-    const i0 = Math.round(t * SR);
-    for (let k = 0; k < len && i0 + k < pcm.length; k++) if (i0 + k >= 0) pcm[i0 + k] = Math.max(-32768, Math.min(32767, pcm[i0 + k] + pop[k]));
+  const make = h => {
+    const soft = h.kind === 'soft', base = h.kind === 'step' ? 600 * Math.pow(2, (h.n || 0) * 3 / 12) : soft ? 300 : 540;
+    const len = Math.round((soft ? 0.25 : 0.12) * SR), o = new Float32Array(len), amp = 32767 * Math.pow(10, (soft ? -25 : -24) / 20);
+    let ph1 = 0, ph2 = 0, seed = 7;
+    for (let k = 0; k < len; k++) {
+      const t = k / SR, f = base + base * 0.7 * Math.exp(-t / 0.018), env = Math.min(1, t / (soft ? 0.008 : 0.003)) * Math.exp(-t / (soft ? 0.07 : 0.028));
+      ph1 += 2 * Math.PI * f / SR; ph2 += 2 * Math.PI * f * 2.01 / SR;
+      seed = (seed * 16807) % 2147483647;
+      const air = soft ? 0.35 * ((seed / 2147483647) * 2 - 1) * Math.exp(-t / 0.03) : 0;
+      o[k] = amp * env * (Math.sin(ph1) + 0.25 * Math.sin(ph2) + air);
+    }
+    return o;
+  };
+  for (const h of hits) {
+    const o = make(h), i0 = Math.round(h.t * SR);
+    for (let k = 0; k < o.length && i0 + k < pcm.length; k++) if (i0 + k >= 0) pcm[i0 + k] = Math.max(-32768, Math.min(32767, pcm[i0 + k] + o[k]));
   }
   fs.writeFileSync(file, buf);
+}
+// a real thing for a visual: a web page as it looks (shot) or a frame of the recordings (grab), into assets/images/
+async function shot(dir, url, name) {
+  const { D } = project(dir);
+  if (!url || !name) die('usage: shot <dir> <url> <name> [--size 1440x900] [--crop x,y,w,h]');
+  const { createRequire } = await import('node:module');
+  let chromium;
+  try { ({ chromium } = createRequire(path.join(ENGINE, 'package.json'))('playwright-core')); } catch { die('run the short-editing setup first: node <skills>/short-editing/engine/setup.mjs'); }
+  const [w, h] = String(arg('size', '1440x900')).split('x').map(Number), out = path.join(D, 'assets/images', `${name}.png`);
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  const b = await chromium.launch({ executablePath: plat?.CHROME, headless: true });
+  try {
+    const page = await b.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1, locale: 'fr-FR' });
+    await page.goto(url, { waitUntil: 'networkidle', timeout: 45000 }).catch(() => {});
+    await page.waitForTimeout(1500);
+    const crop = arg('crop');   // x,y,w,h: keep only that part (a cookie banner at the bottom, a header)
+    await page.screenshot({ path: out, ...(crop ? { clip: Object.fromEntries(crop.split(',').map(Number).map((v, i) => [['x', 'y', 'width', 'height'][i], v])) } : {}) });
+  } finally { await b.close(); }
+  console.log(`shot: ${url} -> ${path.relative(process.cwd(), out)} (look at it: a cookie banner or a login wall means another page)`);
+}
+function grab(dir, t, name) {
+  const { D, P } = project(dir);
+  if (t == null || !name) die('usage: grab <dir> <camera s> <name> [--cam] [--crop x,y,w,h]');
+  const cam = flag('cam'), crop = arg('crop'), out = path.join(D, 'assets/images', `${name}.png`);
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  run(FFMPEG, ['-v', 'error', '-y', '-ss', String(cam ? +t : +t + P.offset), '-i', cam ? P.cam : P.screen, '-frames:v', '1',
+    ...(crop ? ['-vf', (([x, y, w, h]) => `crop=${w}:${h}:${x}:${y}`)(crop.split(','))] : []), out]);
+  console.log(`grab: ${cam ? 'camera' : 'screen'} at ${t}s -> ${path.relative(process.cwd(), out)}`);
 }
 
 // ---- render
@@ -519,8 +573,8 @@ async function render(dir) {
   // view keys on the output timeline: a change starts 0.15 s before the word it sits on
   const views = viewsOf(pl);
   for (const [, v] of views) if (!VIEWS[v]) die(`unknown view "${v}" in plan.json (screen, split or cam)`);
-  const cards = cardsOf(pl, M.map);
-  captureCards(D, P, cards);
+  const beats = beatsOf(pl, M.map);
+  captureBeats(D, beats);
   const keysFor = layer => {
     const ks = [{ t: -10, rect: VIEWS[views[0][1]][layer] }];
     for (let i = 1; i < views.length; i++) {
@@ -538,7 +592,7 @@ async function render(dir) {
   console.log('render: voice cut and leveled (-14 LUFS)');
   const audio = path.join(D, 'assets/voice-final.wav');
   cutAudio(D, P, keeps, audio);
-  addPops(audio, cards.flatMap(c => c.beats));
+  addPops(audio, beats.flatMap(b => b.hits));
   const n = Math.max(1, Math.min(8, Math.floor(os.cpus().length / 3), Math.ceil(total / (FPS * 20))));
   const bounds = Array.from({ length: n + 1 }, (_, i) => F0 + Math.round(total * i / n));
   const vt = plat?.hasEncoder?.('h264_videotoolbox');
@@ -556,32 +610,52 @@ async function render(dir) {
     const len = wk.at(-1)[1] - wk[0][0] + 2;
     const shift = keys => keys.map(x => ({ t: x.t - f0 / FPS, rect: x.rect }));
     const sk = shift(kS), ck = shift(kC);
-    // the motion cards of this window, laid over the screen picture (so they ride the screen card), fading in and out
-    const T0s = f0 / FPS, T1s = f1 / FPS, mine = cards.filter(c => c.start < T1s && c.start + c.dur > T0s);
-    const [SW, SH] = P.screenSize, fd = 0.3;
-    const mg = mine.flatMap((c, j) => {
-      const off = r3(Math.max(0, T0s - c.start)), st = r3(Math.max(0, c.start - T0s));
-      // two cards back to back cut straight from one to the other (no flash of the screen between them)
-      const fin = cards.some(o => Math.abs(o.start + o.dur - c.start) < 0.05) ? '' : `,fade=t=in:st=0:d=${fd}:alpha=1`;
-      const fout = cards.some(o => Math.abs(c.start + c.dur - o.start) < 0.05) ? '' : `,fade=t=out:st=${r3(c.dur - fd)}:d=${fd}:alpha=1`;
-      return [`[${3 + j}:v]fps=${FPS},scale=${SW}:${SH}:flags=bicubic,format=yuva420p${fin}${fout},trim=start=${off},setpts=PTS-STARTPTS+${st}/TB[mo${j}]`,
-        `[${j ? `sm${j - 1}` : 'scr0'}][mo${j}]overlay=eof_action=pass:repeatlast=0[sm${j}]`];
+    // the visuals of this window: the blur under a float or a bottom band, then the captured beat over the whole frame
+    const T0s = f0 / FPS, T1s = f1 / FPS, mine = beats.filter(b => b.start < T1s && b.start + b.dur > T0s);
+    const blurred = mine.filter(b => MODES[b.mode].blur), band = MODES.bottom.area, bandIn = 3 + mine.length;
+    const vg = [];
+    let cur = 'v0';
+    if (blurred.length) {
+      vg.push(`[v0]split=2[v0m][vb]`, `[vb]scale=${OW / 4}:${OH / 4},boxblur=${Math.max(2, Math.round(7 * s))}:2,scale=${OW}:${OH},lutyuv=y='val*0.70',split=${blurred.length}${blurred.map((b, j) => `[bl${j}]`).join('')}`);
+      cur = 'v0m';
+      blurred.forEach((b, j) => {
+        const a0 = r3(b.start - T0s), a1 = r3(b.start + b.dur - T0s);
+        const fades = `${a0 > 0 ? `,fade=t=in:st=${a0}:d=0.45:alpha=1` : ''},fade=t=out:st=${r3(Math.max(0, a1 - 0.4))}:d=0.4:alpha=1`;
+        if (b.mode === 'float') vg.push(`[bl${j}]format=yuva420p${fades}[bf${j}]`, `[${cur}][bf${j}]overlay=eof_action=pass[vf${j}]`);
+        else {
+          const [x, y, w, h] = [band.x, band.y, band.w, band.h].map(v => Math.round(v * s));
+          vg.push(`[bl${j}]crop=${w}:${h}:${x}:${y},format=yuva420p[bc${j}]`, `[${bandIn}:v]format=gray,trim=end_frame=${frames}[bm${j}]`,
+            `[bc${j}][bm${j}]alphamerge${fades}[bf${j}]`, `[${cur}][bf${j}]overlay=${x}:${y}:eof_action=pass[vf${j}]`);
+        }
+        cur = `vf${j}`;
+      });
+    }
+    mine.forEach((b, j) => {
+      const off = r3(Math.max(0, T0s - b.start)), st = r3(Math.max(0, b.start - T0s));
+      vg.push(`[${3 + j}:v]fps=${FPS},${s < 1 ? `scale=${OW}:${OH},` : ''}trim=start=${off},setpts=PTS-STARTPTS+${st}/TB[mo${j}]`, `[${cur}][mo${j}]overlay=eof_action=pass[vm${j}]`);
+      cur = `vm${j}`;
     });
-    const scrOut = mine.length ? `sm${mine.length - 1}` : 'scr0';
+    const bandMask = blurred.some(b => b.mode === 'bottom') ? path.join(tmp, `band-${k}.pgm`) : null;
+    if (bandMask) {
+      const [w, h] = [Math.round(band.w * s), Math.round(band.h * s)], px = Buffer.alloc(w * h);
+      drawRound(px, w, 0, w, h, { x: 0, y: 0, w, h }, 18 * s);
+      fs.writeFileSync(bandMask, Buffer.concat([Buffer.from(`P5\n${w} ${h}\n255\n`), px]));
+    }
     // tpad + trim: each segment has exactly its frame count, so the joined video never drifts from the voice
     const g = [
-      `[0:v]fps=${FPS},select='${selectExpr(wk, P.offset - ssS)}',setpts='round(N/${FPS}/TB)',tpad=stop=-1:stop_mode=clone,trim=end_frame=${frames}[scr0]`, ...mg,
+      `[0:v]fps=${FPS},select='${selectExpr(wk, P.offset - ssS)}',setpts='round(N/${FPS}/TB)',tpad=stop=-1:stop_mode=clone,trim=end_frame=${frames}[scr]`,
       `[1:v]fps=${FPS},select='${selectExpr(wk, -ssC)}',setpts='round(N/${FPS}/TB)',tpad=stop=-1:stop_mode=clone,trim=end_frame=${frames}[cam]`,
       `[2:v]split=2[mA][mB]`, `[mA]crop=${OW}:${OH}:0:0[mS]`, `[mB]crop=${OW}:${OH}:${OW}:0[mC]`,
       `color=${LOOK.bg}:s=${OW}x${OH}:r=${FPS},format=yuv420p[bg]`,
-      ...cardGraph('s', `[${scrOut}]`, '[mS]', sk, P.screenSize, [0.5, 0.5], s, OW, OH),
+      ...cardGraph('s', '[scr]', '[mS]', sk, P.screenSize, [0.5, 0.5], s, OW, OH),
       ...cardGraph('c', '[cam]', '[mC]', ck, P.camSize, P.camFocus || [0.5, 0.4], s, OW, OH),
-      `[bg][sshadow]overlay=shortest=1[l1]`, `[l1][scard]overlay=shortest=1[l2]`, `[l2][cshadow]overlay=shortest=1[l3]`, `[l3][ccard]overlay=shortest=1,format=yuv420p[v]`,
+      `[bg][sshadow]overlay=shortest=1[l1]`, `[l1][scard]overlay=shortest=1[l2]`, `[l2][cshadow]overlay=shortest=1[l3]`, `[l3][ccard]overlay=shortest=1,format=yuv420p[v0]`, ...vg, `[${cur}]format=yuv420p[v]`,
     ];
     const script = path.join(tmp, `graph-${k}.txt`), out = path.join(tmp, `seg-${String(k).padStart(2, '0')}.mp4`);
     fs.writeFileSync(script, g.join(';\n'));
     await runFF(['-hide_banner', '-v', 'error', '-y', '-ss', String(ssS), '-t', String(r3(len)), '-i', P.screen, '-ss', String(ssC), '-t', String(r3(len)), '-i', P.cam,
-      '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', `${OW * 2}x${OH}`, '-r', String(FPS), '-i', 'pipe:0', ...mine.flatMap(c => ['-i', path.join(D, c.file)]), gArgs, script,
+      '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', `${OW * 2}x${OH}`, '-r', String(FPS), '-i', 'pipe:0', ...mine.flatMap(b => ['-i', path.join(D, b.file)]),
+      ...(bandMask ? ['-loop', '1', '-framerate', String(FPS), '-t', String(r3(frames / FPS + 1)), '-i', bandMask] : []), gArgs, script,
       '-map', '[v]', ...enc, '-frames:v', String(frames), out], stdin => maskStream(stdin, frames, [sk, ck], s, OW, OH));
     done++;
     console.log(`render: segment ${done}/${n} done (${Math.round((Date.now() - t0) / 1000)}s)`);
@@ -662,7 +736,7 @@ function find(dir, text) {
 }
 
 const [cmd, dir, extra] = process.argv.slice(2);
-if (!cmd || !dir) die('usage: youtube.mjs init|words|plan|render|stills <dir> ...');
+if (!cmd || !dir) die('usage: youtube.mjs init|words|plan|render|stills|review|find|shot|grab <dir> ...');
 if (cmd === 'init') init(dir);
 else if (cmd === 'words') await words(dir, extra && !extra.startsWith('--') ? extra : undefined);
 else if (cmd === 'plan') plan(dir);
@@ -670,4 +744,6 @@ else if (cmd === 'render') await render(dir);
 else if (cmd === 'stills') stills(dir);
 else if (cmd === 'review') review(dir);
 else if (cmd === 'find') find(dir, process.argv.slice(4).join(' '));
+else if (cmd === 'shot') await shot(dir, process.argv[4], process.argv[5]);
+else if (cmd === 'grab') grab(dir, process.argv[4], process.argv[5]);
 else die(`unknown command ${cmd}`);
