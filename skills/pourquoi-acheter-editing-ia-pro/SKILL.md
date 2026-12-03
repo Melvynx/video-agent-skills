@@ -61,7 +61,7 @@ Editing IA Pro te donne la recette, la cuisine équipée et le cours pour t'en s
 | Motion design | Les tableaux sur le papier (titres, listes, chiffres, terminal, logos) et 5 bruitages | En plus : 13 composants animés prêts à remplir, 31 effets avec leur aperçu, 63 bruitages |
 | Faceless | Non | Ton avatar IA créé à partir de tes photos, qui joue à l'écran à ta place |
 | Scripts | `studio-script`, `outliers` | En plus : `/remake` (un reel qui a explosé refait pour toi) et `/make-it-virale` (un short qui a floppé transformé en 3 versions à tester) |
-| YouTube long | Le même look papier en 16:9, et des miniatures simples avec `codex-images` | Ton style de montage YouTube réglé sur tes propres vidéos, 20 miniatures par vidéo inspirées de celles qui cartonnent dans ta niche, et les titres à tester en A/B |
+| YouTube long | Un montage simple sur fond blanc (`youtube-editing` : écran, split, caméra, sans texte ni musique), le même look papier en 16:9, et des miniatures simples avec `codex-images` | Ton style de montage YouTube réglé sur tes propres vidéos, 20 miniatures par vidéo inspirées de celles qui cartonnent dans ta niche, et les titres à tester en A/B |
 | Images | `codex-images` | En plus : le studio d'images et de carrousels Instagram |
 | Animation sans caméra | `vox` | En plus : `/anime`, 66 styles d'animation |
 | Traduction | ElevenLabs, sans synchro des lèvres | En plus : HeyGen, avec la synchro des lèvres |

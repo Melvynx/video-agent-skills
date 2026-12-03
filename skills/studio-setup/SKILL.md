@@ -37,7 +37,7 @@ git --version
 | Tool | Used by | macOS | Windows | Linux |
 |---|---|---|---|---|
 | Node 20+ (22 LTS recommended) | short-editing (the render engine) | `brew install node` | `winget install OpenJS.NodeJS.LTS` | nodejs.org or your package manager |
-| ffmpeg | short-editing, steal, clips, short-translate, publish | `brew install ffmpeg` | `winget install Gyan.FFmpeg` | `sudo apt install ffmpeg` |
+| ffmpeg | short-editing, youtube-editing, steal, clips, short-translate, publish | `brew install ffmpeg` | `winget install Gyan.FFmpeg` | `sudo apt install ffmpeg` |
 | yt-dlp | studio-script viral, steal, clips, voice.md from videos | `brew install yt-dlp` | `winget install yt-dlp.yt-dlp` | `pipx install "yt-dlp[default]"` |
 | deno | yt-dlp on YouTube (it needs a JavaScript runtime) | comes with yt-dlp | `winget install DenoLand.Deno` | `curl -fsSL https://deno.land/install.sh \| sh` |
 | git | installing the skills | `xcode-select --install` | `winget install Git.Git` | `sudo apt install git` |
@@ -233,6 +233,7 @@ The shortest path to a first video: record one take (phone, camera or webcam) in
 2. `/insta-audit`: what works on their own Instagram (fills audit.md).
 3. `/outliers`: the reels that blew up for their competitors, turned into 5 scripts to record.
 4. `/short-editing`: a short (vertical) or a full YouTube video (horizontal), in their style.
+   `/youtube-editing`: a YouTube video from their two rushes (screen + camera), simple edit on a white background.
 5. `/broll`: their own B-roll clips as a library, placed on their edits.
 6. `/steal`: a creator's reel they love into a second style.
 7. `/clips`: a long video into finished shorts.
