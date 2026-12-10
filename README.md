@@ -4,6 +4,8 @@ Free Claude Code skills to script, edit, translate and publish your videos: shor
 
 No app, no server, no subscription. The skills tell Claude how to work, and `short-editing` ships its own render engine (Node + Chrome + ffmpeg, whisper.cpp for the words, all on your computer, macOS, Windows and Linux), with six real shorts made with it as examples. Optional: [Treg](https://mlv.sh/treg) to audit your Instagram and publish on YouTube, Instagram and TikTok, an ElevenLabs key to translate, Codex to generate images.
 
+Every skill explained with real examples (in French): https://codelynx.dev/editing/skills
+
 ## Start here
 
 Three steps to your first edited video:
