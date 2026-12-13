@@ -43,7 +43,7 @@ The motion is the same everywhere: each thing arrives in 0.5 s (fades in from a 
 5. **Never the same mode twice in a row** when another fits, and never `board` everywhere.
 6. **On the word.** Each thing arrives on the word that says it (`find` gives the time). 3 s at least per visual.
 7. **Never over a demo.** When the screen shows the real thing, the screen wins (`screen` view).
-8. **Spacing.** Everything is centred in its zone (`side`: the left 1080 px, centred on the face card's height; `float`: the middle of the frame; `board`: the whole frame with 100 to 120 px margins). The bottom band hugs its steps with 40 px on each side, 68 px above the bottom edge.
+8. **Spacing.** Everything is centred in its zone (`side`: the left 1080 px, centred on the face card's height; `float`: the middle of the frame; `board`: the whole frame with 100 to 120 px margins). A row (logos, a flow) wider than its zone shrinks as a whole to fit it, never cut at the edges: up to 4 logos on a `side`, 5 on a `float` or a `board`, 3 flow steps stay readable. A logo in a flow tile sits in its middle like on a logo tile. The bottom band hugs its steps with 40 px on each side, 68 px above the bottom edge.
 9. **Sound.** Only when something appears, about 22 dB under the voice, made in code: a pop for a thing, a soft one when a float or a board opens, one note higher per bottom step. Nothing on exits or view changes.
 
 ## The cut (what never stays)

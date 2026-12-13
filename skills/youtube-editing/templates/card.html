@@ -37,19 +37,23 @@
   /* a real thing (a page, a post, a picture): white surface, 2 px border, soft contact + ambient shadow */
   .shot { background: #fff; border: 2px solid rgba(20,22,27,.16); border-radius: 18px; overflow: hidden; box-shadow: 0 2px 6px rgba(0,0,0,.08), 0 30px 70px rgba(0,0,0,.20); line-height: 0; }
   .shot img { display: block; }
-  .row { position: relative; display: flex; align-items: center; gap: 56px; }
-  .float .logo { width: 340px; height: 340px; border-radius: 78px; }
-  .board .row { gap: 80px; }
+  /* a row (logos, a flow) never leaves its zone: --k shrinks everything in it when it is wider than the zone (fitRows) */
+  .row { --k: 1; position: relative; display: flex; align-items: center; gap: calc(56px * var(--k)); }
+  .row > * { flex: none; }
+  .float .logo { width: calc(340px * var(--k)); height: calc(340px * var(--k)); border-radius: calc(78px * var(--k)); }
+  .board .row { gap: calc(80px * var(--k)); }
   .row.flow { align-items: flex-start; }
-  .row.flow .arrow { height: 520px; display: flex; align-items: center; }
-  .logo { width: 280px; height: 280px; border-radius: 64px; background: #fff; border: 2px solid rgba(20,22,27,.12); box-shadow: 0 2px 6px rgba(0,0,0,.08), 0 26px 60px rgba(0,0,0,.20); display: flex; align-items: center; justify-content: center; }
+  .row.flow .arrow { height: calc(520px * var(--k)); display: flex; align-items: center; }
+  .logo { width: calc(280px * var(--k)); height: calc(280px * var(--k)); border-radius: calc(64px * var(--k)); background: #fff; border: 2px solid rgba(20,22,27,.12); box-shadow: 0 2px 6px rgba(0,0,0,.08), 0 26px 60px rgba(0,0,0,.20); display: flex; align-items: center; justify-content: center; }
   .logo img { width: 62%; height: 62%; object-fit: contain; }
-  .step { display: flex; flex-direction: column; align-items: center; gap: 22px; }
-  .step .txt { font-size: 64px; font-weight: 650; letter-spacing: -0.015em; text-align: center; max-width: 440px; line-height: 1.12; }
-  .step .tile { width: 520px; height: 520px; border-radius: 26px; background: #fff; border: 2px solid rgba(20,22,27,.14); box-shadow: 0 2px 6px rgba(0,0,0,.08), 0 26px 60px rgba(0,0,0,.18); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  .step { display: flex; flex-direction: column; align-items: center; gap: calc(22px * var(--k)); }
+  .step .txt { font-size: calc(64px * var(--k)); font-weight: 650; letter-spacing: -0.015em; text-align: center; max-width: calc(440px * var(--k)); line-height: 1.12; }
+  .step .tile { width: calc(520px * var(--k)); height: calc(520px * var(--k)); border-radius: calc(26px * var(--k)); background: #fff; border: 2px solid rgba(20,22,27,.14); box-shadow: 0 2px 6px rgba(0,0,0,.08), 0 26px 60px rgba(0,0,0,.18); display: flex; align-items: center; justify-content: center; overflow: hidden; }
   .step .tile img { width: 100%; height: 100%; object-fit: cover; }
-  .step .tile.code { width: 640px; justify-content: flex-start; align-items: center; padding: 48px; box-sizing: border-box; font: 500 44px/1.5 'JetBrains Mono', ui-monospace, monospace; color: #14161B; white-space: pre; background: #FAFAF9; }
-  .arrow { font-size: 120px; font-weight: 300; color: #8A90A0; }
+  /* a logo in a flow tile (an .svg, or `icon: true`) sits in the middle like on a logo tile, never stretched to the edges */
+  .step .tile.icon img { width: 48%; height: 48%; object-fit: contain; }
+  .step .tile.code { width: calc(640px * var(--k)); justify-content: flex-start; align-items: center; padding: calc(48px * var(--k)); box-sizing: border-box; font: 500 calc(44px * var(--k))/1.5 'JetBrains Mono', ui-monospace, monospace; color: #14161B; white-space: pre; background: #FAFAF9; }
+  .arrow { font-size: calc(120px * var(--k, 1)); font-weight: 300; color: #8A90A0; }
   /* bottom: a frosted band (the blur comes from the render, the page draws the tint and the border) */
   #band { position: absolute; border-radius: 18px; background: rgba(20,22,27,.30); border: 2px solid rgba(255,255,255,.24); box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 56px; opacity: 0; }
   .bstep { display: flex; align-items: center; gap: 18px; font-size: 44px; font-weight: 650; color: #fff; letter-spacing: -0.01em; white-space: nowrap; }
@@ -106,7 +110,8 @@ if (MODE === 'bottom') {
   items.forEach((it, i) => {
     const t = at(it.at, i + (C.title ? 1 : 0));
     if (i) beats.push([mk('arrow b', '→', row), t - 0.12, false]);
-    const tile = it.code != null ? `<div class="tile code">${esc(it.code).replace(/&lt;/g, '&lt;')}</div>` : `<div class="tile">${imgTag(it.img)}</div>`;
+    const icon = it.icon ?? /\.svg(\?|#|$)/i.test(it.img || '');
+    const tile = it.code != null ? `<div class="tile code">${esc(it.code).replace(/&lt;/g, '&lt;')}</div>` : `<div class="tile${icon ? ' icon' : ''}">${imgTag(it.img)}</div>`;
     beats.push([mk('step b', `${tile}${it.text ? `<div class="txt">${esc(it.text)}</div>` : ''}`, row), t, false]);
   });
 } else {
@@ -120,6 +125,15 @@ function fit(img) {
   const room = A.h - [...wrap.children].filter(c => !c.contains(img)).reduce((s, c) => s + c.offsetHeight + 44, 0) - 8;
   const k = Math.min((A.w - 8) / img.naturalWidth, room / img.naturalHeight);
   img.style.width = Math.round(img.naturalWidth * k) + 'px'; img.style.height = Math.round(img.naturalHeight * k) + 'px';
+}
+// a row wider than its zone (4 logos on a side, 3 tiles in a flow) shrinks as a whole to fit it, its spacing kept
+function fitRows() {
+  for (const r of document.querySelectorAll('.row')) {
+    r.style.setProperty('--k', '1');
+    const kids = [...r.children], gap = parseFloat(getComputedStyle(r).columnGap) || 0;
+    const W = kids.reduce((s, c) => s + c.offsetWidth, 0) + gap * Math.max(0, kids.length - 1), room = A.w / 1.03 - 8;   // 1.03: the slow drift grows the visual a little
+    if (W > room) r.style.setProperty('--k', (room / W).toFixed(4));
+  }
 }
 const clamp = x => x < 0 ? 0 : x > 1 ? 1 : x, out3 = x => 1 - Math.pow(1 - x, 3), smooth = x => x * x * (3 - 2 * x);
 const dimmers = beats.filter(b => b[2]);
@@ -161,8 +175,10 @@ window.setT = t => {
     }
   }
 };
+fitRows();
 window.setT(0);
-Promise.all([...document.images].map(i => i.decode().catch(() => {}))).then(() => { [...document.images].forEach(fit); window.setT(0); window.READY = true; });
+Promise.all([...[...document.images].map(i => i.decode().catch(() => {})), document.fonts ? document.fonts.ready : null])
+  .then(() => { fitRows(); [...document.images].forEach(fit); window.setT(0); window.READY = true; });
 </script>
 </body>
 </html>

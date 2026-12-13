@@ -106,7 +106,7 @@ Look at the screen before deciding (`ffmpeg -i "<screen>" -vf "fps=1/15,scale=32
 
 A YouTube video needs something to look at from the first seconds: the hook shows the real thing they name (the tool, the page, the post), and every idea said out loud with nothing on screen gets a visual. Add them to `motion` in `plan.json` (camera times), each with a `mode`: `float` (one thing over the blurred camera), `side` (the visual on the left, the face on the right), `board` (a full-screen illustration on white) or `bottom` (a frosted band of steps). What each mode is for: `STYLE.md`.
 
-What goes in it (`kind`): `title` (`title`, `sub` + `subAt`), `list` (`title`, `items`), `number` (`value`, `label`), `image` (`img`, `title`, `sub`), `logos` (`items: [{ img, at }]`, `sub`), `flow` (`items: [{ img | code, text, at }]`, the arrows come alone), `steps` (bottom, `items: [{ text, at }]`). `*word*` = the word in the accent color (`"accent"` in `plan.json`, blue by default).
+What goes in it (`kind`): `title` (`title`, `sub` + `subAt`), `list` (`title`, `items`), `number` (`value`, `label`), `image` (`img`, `title`, `sub`), `logos` (`items: [{ img, at }]`, `sub`), `flow` (`items: [{ img | code, text, at }]`, the arrows come alone; an `.svg` logo sits in the middle of its tile, `"icon": true` does the same for a PNG logo), `steps` (bottom, `items: [{ text, at }]`). `*word*` = the word in the accent color (`"accent"` in `plan.json`, blue by default). A row wider than its zone (4 logos on a `side`, 3 tiles in a `flow`) shrinks as a whole to fit it; past 3 flow steps or 5 logos it gets too small to read: split it in two visuals.
 
 ```json
 "motion": [
